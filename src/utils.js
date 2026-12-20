@@ -53,7 +53,9 @@ function normalizeRoom(room, index) {
   const r = room && typeof room === "object" ? room : {};
   const name = typeof r.name === "string" && r.name.trim() ? r.name.trim() : `Room ${index + 1}`;
   const entity = typeof r.entity === "string" ? r.entity.trim() : "";
-  return { name, entity };
+  const rawSize = Number(r.size);
+  const size = Number.isFinite(rawSize) ? Math.min(6, Math.max(1, Math.round(rawSize))) : 1;
+  return { name, entity, size };
 }
 
 export function normalizeRooms(input) {
@@ -100,6 +102,15 @@ export function getActiveRooms(config) {
     }
   }
   return rooms;
+}
+
+export function sumRoomSizes(rooms) {
+  const list = Array.isArray(rooms) ? rooms : [];
+  const total = list.reduce((sum, r) => {
+    const s = Number(r?.size);
+    return sum + (Number.isFinite(s) && s > 0 ? s : 1);
+  }, 0);
+  return Math.max(1, total);
 }
 
 export function formatTemp(value, unit) {

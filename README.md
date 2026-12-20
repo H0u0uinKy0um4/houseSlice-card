@@ -65,6 +65,7 @@ rooms:
       entity: sensor.kitchen_temperature
     - name: Living Room
       entity: sensor.living_room_temperature
+      size: 2
   basement:
     - name: Cellar
       entity: sensor.cellar_temperature
@@ -97,10 +98,11 @@ rooms:
 
 ### Room object
 
-| Key | Type | Description |
-| --- | --- | --- |
-| `name` | string | Display name shown in the room cell |
-| `entity` | string | Temperature sensor entity ID (e.g. `sensor.bedroom_temperature`) |
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | `"Room N"` | Display name shown in the room cell |
+| `entity` | string | `""` | Temperature sensor entity ID (e.g. `sensor.bedroom_temperature`) |
+| `size` | number | `1` | Relative width weight (`1` = S, `2` = M, `3` = L, etc.). Larger rooms take proportionally more width. |
 
 ## Development
 

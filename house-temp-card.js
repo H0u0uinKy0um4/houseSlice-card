@@ -187,7 +187,9 @@ function normalizeRoom(room, index) {
   const r = room && typeof room === "object" ? room : {};
   const name = typeof r.name === "string" && r.name.trim() ? r.name.trim() : `Room ${index + 1}`;
   const entity = typeof r.entity === "string" ? r.entity.trim() : "";
-  return { name, entity };
+  const rawSize = Number(r.size);
+  const size = Number.isFinite(rawSize) ? Math.min(6, Math.max(1, Math.round(rawSize))) : 1;
+  return { name, entity, size };
 }
 
 function normalizeRooms(input) {
@@ -234,6 +236,15 @@ function getActiveRooms(config) {
     }
   }
   return rooms;
+}
+
+function sumRoomSizes(rooms) {
+  const list = Array.isArray(rooms) ? rooms : [];
+  const total = list.reduce((sum, r) => {
+    const s = Number(r?.size);
+    return sum + (Number.isFinite(s) && s > 0 ? s : 1);
+  }, 0);
+  return Math.max(1, total);
 }
 
 function formatTemp(value, unit) {
@@ -542,11 +553,15 @@ const EDITOR_STYLES = `
   }
   .room-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+    grid-template-columns: minmax(120px, 1fr) minmax(160px, 1.4fr) 96px auto;
     gap: 8px;
     align-items: end;
   }
   .room-row .field { margin: 0; }
+  .field-size {
+    min-width: 96px;
+    max-width: 120px;
+  }
   .room-row-actions {
     display: flex;
     align-items: flex-end;
@@ -704,6 +719,7 @@ class HouseTempCard extends HTMLElement {
       index,
       name: room.name || "Room",
       entity: room.entity || "",
+      size: Math.max(1, Number(room.size) || 1),
       value: info.value,
       display: info.display,
       unit: info.unit,
@@ -727,10 +743,12 @@ class HouseTempCard extends HTMLElement {
     const dataEntity = entity ? ` data-entity="${escapeHtml(entity)}"` : "";
     const missing = reading && reading.missing;
     const valueText = missing ? "missing" : escapeHtml(display);
+    const size = Math.max(1, Number(reading?.size) || 1);
+    const minW = size * 84;
 
     return `
       <div class="room-cell${clickable}"${title}${dataEntity}
-           style="background:${style.gradient}; border-color:${style.border}; min-height:${minH}px;">
+           style="background:${style.gradient}; border-color:${style.border}; min-height:${minH}px; flex:${size} 1 ${minW}px; min-width:${minW}px;">
         <div class="room-name" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
         <div class="room-temp ${missing ? "is-missing" : ""}">${valueText}</div>
       </div>
@@ -747,7 +765,7 @@ class HouseTempCard extends HTMLElement {
       `;
     }
     return `
-      <div class="zone-grid" style="grid-template-columns: repeat(${readings.length}, minmax(0, 1fr));">
+      <div class="zone-grid">
         ${readings.map((r) => this._renderRoomCell(r, minH)).join("")}
       </div>
     `;
@@ -830,10 +848,21 @@ class HouseTempCard extends HTMLElement {
     const showBasement = this._config.structure.basement;
     const showRight = this._config.structure.right_wing;
 
+    const upperUnits = showUpper ? sumRoomSizes(this._config.rooms.upper) : 0;
+    const groundUnits = sumRoomSizes(this._config.rooms.ground);
+    const basementUnits = showBasement ? sumRoomSizes(this._config.rooms.basement) : 0;
+    const mainUnits = Math.max(upperUnits, groundUnits, basementUnits, 1);
+    const rightUnits = showRight ? sumRoomSizes(this._config.rooms.right) : 1;
+
+    const cols = [`minmax(min-content, ${mainUnits}fr)`];
+    if (showRight) cols.push(`minmax(min-content, ${rightUnits}fr)`);
+    else cols.push(`minmax(0, 0fr)`);
+    const gridStyle = `grid-template-columns:${cols.join(" ")};`;
+
     return `
       <div class="house-canvas">
-        <div class="grid-12 align-end">
-          <div class="col-span-7">
+        <div class="house-grid align-end" style="${gridStyle}">
+          <div style="grid-column:1;">
             <div class="attic-wrap${atticClickable}"${atticEntityAttr}${atticTitle}>
               <svg viewBox="0 0 280 82" class="roof-svg" preserveAspectRatio="none" aria-hidden="true">
                 <polygon points="140,6 276,80 4,80" fill="${atticStyle.bg}" stroke="${atticStyle.border}" stroke-width="2" stroke-linejoin="round"></polygon>
@@ -845,16 +874,14 @@ class HouseTempCard extends HTMLElement {
               </div>
             </div>
           </div>
-          <div class="col-span-5"></div>
+          <div style="grid-column:2;"></div>
 
           ${showUpper ? `
-            <div class="col-span-7 house-shell border-top">
+            <div class="house-shell border-top" style="grid-column:1;">
               ${this._renderZoneGroup("upper", 68, "No 2nd floor rooms")}
             </div>
-          ` : `
-            <div class="col-span-7"></div>
-          `}
-          <div class="col-span-5 split-right-roof">
+          ` : `<div style="grid-column:1;"></div>`}
+          <div class="split-right-roof" style="grid-column:2;">
             ${showRight ? `
               <svg viewBox="0 0 200 44" class="wing-roof-svg" preserveAspectRatio="none" aria-hidden="true">
                 <line x1="0" y1="6" x2="206" y2="43" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></line>
@@ -862,20 +889,22 @@ class HouseTempCard extends HTMLElement {
             ` : ""}
           </div>
 
-          <div class="col-span-7 house-shell ground-line border-top">
+          <div class="house-shell ground-line border-top" style="grid-column:1;">
             ${this._renderZoneGroup("ground", 72, "No 1st floor rooms")}
           </div>
           ${showRight ? `
-            <div class="col-span-5 wing-shell border-top border-right border-bottom">
+            <div class="wing-shell border-top border-right border-bottom" style="grid-column:2;">
               ${this._renderZoneGroup("right", 72, "No right wing rooms")}
             </div>
-          ` : `<div class="col-span-5"></div>`}
+          ` : `<div style="grid-column:2;"></div>`}
 
           ${showBasement ? `
-            <div class="col-span-7 basement-shell">
-              ${this._renderZoneGroup("basement", 60, "No basement rooms")}
+            <div class="basement-wrap" style="grid-column:1;">
+              <div class="basement-shell">
+                ${this._renderZoneGroup("basement", 60, "No basement rooms")}
+              </div>
             </div>
-            <div class="col-span-5"></div>
+            <div style="grid-column:2;"></div>
           ` : ""}
         </div>
       </div>
@@ -890,18 +919,42 @@ class HouseTempCard extends HTMLElement {
     const atticClickable = atticReading && atticReading.entity ? " clickable" : "";
     const atticTitle = atticReading && atticReading.entity ? ` title="${escapeHtml(atticReading.entity)}"` : "";
 
-    const leftCols = this._config.structure.left_wing ? 3 : 0;
-    const rightCols = this._config.structure.right_wing ? 3 : 0;
-    const centerCols = 12 - leftCols - rightCols;
     const showUpper = this._config.structure.upper_floor;
     const showBasement = this._config.structure.basement;
+    const showLeft = this._config.structure.left_wing;
+    const showRight = this._config.structure.right_wing;
+
+    const leftUnits = showLeft ? sumRoomSizes(this._config.rooms.left) : 0;
+    const rightUnits = showRight ? sumRoomSizes(this._config.rooms.right) : 0;
+    const upperUnits = showUpper ? sumRoomSizes(this._config.rooms.upper) : 0;
+    const groundUnits = sumRoomSizes(this._config.rooms.ground);
+    const basementUnits = showBasement ? sumRoomSizes(this._config.rooms.basement) : 0;
+    const centerUnits = Math.max(upperUnits, groundUnits, basementUnits, 1);
+
+    // Build 3-track grid: [left] [center] [right]
+    const cols = [];
+    if (showLeft) cols.push(`minmax(min-content, ${leftUnits}fr)`);
+    cols.push(`minmax(min-content, ${centerUnits}fr)`);
+    if (showRight) cols.push(`minmax(min-content, ${rightUnits}fr)`);
+    const gridStyle = `grid-template-columns:${cols.join(" ")};`;
+
+    // Column positions (1-based)
+    let col = 1;
+    const leftCol = showLeft ? col++ : 0;
+    const centerCol = col++;
+    const rightCol = showRight ? col++ : 0;
+    const totalCols = col - 1;
+
+    // Basement: center it under the middle section (span center column only).
+    // Use a small inset via padding on the basement wrapper for the "partial basement" look.
+    const basementCol = centerCol;
 
     return `
       <div class="house-canvas">
-        <div class="grid-12 align-end">
+        <div class="house-grid align-end" style="${gridStyle}">
           <!-- Roof row -->
-          ${leftCols ? `<div class="col-span-${leftCols}"></div>` : ""}
-          <div class="col-span-${centerCols}">
+          ${showLeft ? `<div style="grid-column:${leftCol};"></div>` : ""}
+          <div style="grid-column:${centerCol};">
             <div class="attic-wrap${atticClickable}"${atticEntityAttr}${atticTitle}>
               <svg viewBox="0 0 280 84" class="roof-svg" preserveAspectRatio="none" aria-hidden="true">
                 <polygon points="140,6 276,82 4,82" fill="${atticStyle.bg}" stroke="${atticStyle.border}" stroke-width="2" stroke-linejoin="round"></polygon>
@@ -914,20 +967,20 @@ class HouseTempCard extends HTMLElement {
               </div>
             </div>
           </div>
-          ${rightCols ? `<div class="col-span-${rightCols}"></div>` : ""}
+          ${showRight ? `<div style="grid-column:${rightCol};"></div>` : ""}
 
           <!-- 2nd floor -->
           ${showUpper ? `
-            ${leftCols ? `<div class="col-span-${leftCols}"></div>` : ""}
-            <div class="col-span-${centerCols} house-shell border-top">
+            ${showLeft ? `<div style="grid-column:${leftCol};"></div>` : ""}
+            <div class="house-shell border-top" style="grid-column:${centerCol};">
               ${this._renderZoneGroup("upper", 70, "No 2nd floor rooms")}
             </div>
-            ${rightCols ? `<div class="col-span-${rightCols}"></div>` : ""}
+            ${showRight ? `<div style="grid-column:${rightCol};"></div>` : ""}
           ` : ""}
 
           <!-- 1st floor -->
-          ${this._config.structure.left_wing ? `
-            <div class="col-span-${leftCols} wing-col-left">
+          ${showLeft ? `
+            <div class="wing-col-left" style="grid-column:${leftCol};">
               <svg viewBox="0 0 100 22" class="wing-roof-svg" preserveAspectRatio="none" aria-hidden="true">
                 <line x1="-4" y1="21" x2="100" y2="3" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></line>
               </svg>
@@ -937,12 +990,12 @@ class HouseTempCard extends HTMLElement {
             </div>
           ` : ""}
 
-          <div class="col-span-${centerCols} house-shell ground-line border-top">
+          <div class="house-shell ground-line border-top" style="grid-column:${centerCol};">
             ${this._renderZoneGroup("ground", 72, "No 1st floor rooms")}
           </div>
 
-          ${this._config.structure.right_wing ? `
-            <div class="col-span-${rightCols} wing-col-right">
+          ${showRight ? `
+            <div class="wing-col-right" style="grid-column:${rightCol};">
               <svg viewBox="0 0 120 26" class="wing-roof-svg" preserveAspectRatio="none" aria-hidden="true">
                 <line x1="0" y1="3" x2="125" y2="25" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></line>
               </svg>
@@ -952,13 +1005,15 @@ class HouseTempCard extends HTMLElement {
             </div>
           ` : ""}
 
-          <!-- Basement -->
+          <!-- Basement (centered under midsection) -->
           ${showBasement ? `
-            <div class="col-span-${leftCols + 1}"></div>
-            <div class="col-span-${Math.max(4, centerCols - 2)} basement-shell">
-              ${this._renderZoneGroup("basement", 60, "No basement rooms")}
+            ${showLeft ? `<div style="grid-column:${leftCol};"></div>` : ""}
+            <div class="basement-wrap" style="grid-column:${centerCol};">
+              <div class="basement-shell">
+                ${this._renderZoneGroup("basement", 60, "No basement rooms")}
+              </div>
             </div>
-            <div class="col-span-${rightCols + 1}"></div>
+            ${showRight ? `<div style="grid-column:${rightCol};"></div>` : ""}
           ` : ""}
         </div>
       </div>
@@ -1148,26 +1203,18 @@ class HouseTempCard extends HTMLElement {
       .house-canvas {
         padding: 8px 6px 10px;
         user-select: none;
+        overflow-x: auto;
+        overflow-y: hidden;
+        -webkit-overflow-scrolling: touch;
       }
-      .grid-12 {
+      .house-grid {
         display: grid;
-        grid-template-columns: repeat(12, minmax(0, 1fr));
         gap: 0;
         width: 100%;
+        min-width: min-content;
+        align-items: end;
       }
       .align-end { align-items: end; }
-      .col-span-1 { grid-column: span 1; }
-      .col-span-2 { grid-column: span 2; }
-      .col-span-3 { grid-column: span 3; }
-      .col-span-4 { grid-column: span 4; }
-      .col-span-5 { grid-column: span 5; }
-      .col-span-6 { grid-column: span 6; }
-      .col-span-7 { grid-column: span 7; }
-      .col-span-8 { grid-column: span 8; }
-      .col-span-9 { grid-column: span 9; }
-      .col-span-10 { grid-column: span 10; }
-      .col-span-11 { grid-column: span 11; }
-      .col-span-12 { grid-column: span 12; }
 
       .house-shell {
         position: relative;
@@ -1225,6 +1272,11 @@ class HouseTempCard extends HTMLElement {
         padding: 6px;
         box-sizing: border-box;
         min-width: 0;
+      }
+      .basement-wrap {
+        padding: 0 8%;
+        min-width: 0;
+        box-sizing: border-box;
       }
 
       .wing-col-left, .wing-col-right {
@@ -1292,10 +1344,11 @@ class HouseTempCard extends HTMLElement {
 
       /* Zone / rooms */
       .zone-grid {
-        display: grid;
+        display: flex;
         gap: 6px;
         width: 100%;
-        min-width: 0;
+        min-width: min-content;
+        align-items: stretch;
       }
       .zone-empty {
         border: 1px dashed rgba(255,255,255,0.15);
@@ -1308,6 +1361,7 @@ class HouseTempCard extends HTMLElement {
         padding: 8px;
         box-sizing: border-box;
         background: rgba(255,255,255,0.01);
+        min-width: 84px;
       }
       .room-cell {
         border: 1px solid rgba(255,255,255,0.2);
@@ -1316,9 +1370,10 @@ class HouseTempCard extends HTMLElement {
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        gap: 10px;
+        gap: 8px;
         min-width: 0;
         box-sizing: border-box;
+        overflow: hidden;
         transition: filter 0.15s ease, transform 0.1s ease;
       }
       .room-cell:hover {
@@ -1328,19 +1383,26 @@ class HouseTempCard extends HTMLElement {
         font-size: 11px;
         font-weight: 500;
         color: #e5e7eb;
-        line-height: 1.25;
+        line-height: 1.3;
         overflow: hidden;
         text-overflow: ellipsis;
-        white-space: nowrap;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        white-space: normal;
         min-width: 0;
+        word-break: break-word;
       }
       .room-temp {
         font-size: 18px;
         font-weight: 700;
         color: #ffffff;
-        line-height: 1;
+        line-height: 1.15;
         font-variant-numeric: tabular-nums;
         letter-spacing: -0.01em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .room-temp.is-missing {
         font-size: 12px;
@@ -1745,12 +1807,16 @@ class HouseTempCardEditor extends HTMLElement {
     });
 
     container.querySelectorAll("[data-room-zone]").forEach((input) => {
-      input.addEventListener("input", (e) => {
+      const handler = (e) => {
         const zone = input.getAttribute("data-room-zone");
         const index = Number(input.getAttribute("data-room-index"));
         const field = input.getAttribute("data-room-field");
-        this._setRoom(zone, index, { [field]: e.target.value });
-      });
+        let value = e.target.value;
+        if (field === "size") value = Math.max(1, Math.min(6, Number(value) || 1));
+        this._setRoom(zone, index, { [field]: value });
+      };
+      input.addEventListener("input", handler);
+      input.addEventListener("change", handler);
     });
   }
 
@@ -1788,6 +1854,15 @@ class HouseTempCardEditor extends HTMLElement {
   _renderRoomRow(zone, room, index) {
     const name = (room?.name ?? "").replace(/"/g, "&quot;");
     const entity = (room?.entity ?? "").replace(/"/g, "&quot;");
+    const size = Math.max(1, Math.min(6, Number(room?.size) || 1));
+    const sizeOptions = [1, 2, 3, 4, 5, 6]
+      .map((n) => {
+        const labels = { 1: "S (1)", 2: "M (2)", 3: "L (3)", 4: "XL (4)", 5: "2XL (5)", 6: "3XL (6)" };
+        const sel = n === size ? " selected" : "";
+        return `<option value="${n}"${sel}>${labels[n]}</option>`;
+      })
+      .join("");
+
     return `
       <div class="room-row">
         <div class="field">
@@ -1811,6 +1886,14 @@ class HouseTempCardEditor extends HTMLElement {
             data-room-index="${index}"
             data-room-field="entity"
           />
+        </div>
+        <div class="field field-size">
+          <label>Size</label>
+          <select
+            data-room-zone="${zone}"
+            data-room-index="${index}"
+            data-room-field="size"
+          >${sizeOptions}</select>
         </div>
         <div class="room-row-actions">
           <button

@@ -360,12 +360,16 @@ export class HouseTempCardEditor extends HTMLElement {
     });
 
     container.querySelectorAll("[data-room-zone]").forEach((input) => {
-      input.addEventListener("input", (e) => {
+      const handler = (e) => {
         const zone = input.getAttribute("data-room-zone");
         const index = Number(input.getAttribute("data-room-index"));
         const field = input.getAttribute("data-room-field");
-        this._setRoom(zone, index, { [field]: e.target.value });
-      });
+        let value = e.target.value;
+        if (field === "size") value = Math.max(1, Math.min(6, Number(value) || 1));
+        this._setRoom(zone, index, { [field]: value });
+      };
+      input.addEventListener("input", handler);
+      input.addEventListener("change", handler);
     });
   }
 
@@ -403,6 +407,15 @@ export class HouseTempCardEditor extends HTMLElement {
   _renderRoomRow(zone, room, index) {
     const name = (room?.name ?? "").replace(/"/g, "&quot;");
     const entity = (room?.entity ?? "").replace(/"/g, "&quot;");
+    const size = Math.max(1, Math.min(6, Number(room?.size) || 1));
+    const sizeOptions = [1, 2, 3, 4, 5, 6]
+      .map((n) => {
+        const labels = { 1: "S (1)", 2: "M (2)", 3: "L (3)", 4: "XL (4)", 5: "2XL (5)", 6: "3XL (6)" };
+        const sel = n === size ? " selected" : "";
+        return `<option value="${n}"${sel}>${labels[n]}</option>`;
+      })
+      .join("");
+
     return `
       <div class="room-row">
         <div class="field">
@@ -426,6 +439,14 @@ export class HouseTempCardEditor extends HTMLElement {
             data-room-index="${index}"
             data-room-field="entity"
           />
+        </div>
+        <div class="field field-size">
+          <label>Size</label>
+          <select
+            data-room-zone="${zone}"
+            data-room-index="${index}"
+            data-room-field="size"
+          >${sizeOptions}</select>
         </div>
         <div class="room-row-actions">
           <button

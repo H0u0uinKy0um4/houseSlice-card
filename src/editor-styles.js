@@ -199,11 +199,15 @@ export const EDITOR_STYLES = `
   }
   .room-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+    grid-template-columns: minmax(120px, 1fr) minmax(160px, 1.4fr) 96px auto;
     gap: 8px;
     align-items: end;
   }
   .room-row .field { margin: 0; }
+  .field-size {
+    min-width: 96px;
+    max-width: 120px;
+  }
   .room-row-actions {
     display: flex;
     align-items: flex-end;
