@@ -1,0 +1,207 @@
+import {
+  DEFAULT_ROOMS,
+  DEFAULT_STRUCTURE,
+  DEFAULT_THRESHOLDS,
+  ZONE_ORDER,
+} from "./constants.js";
+
+export function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function clamp(n, min, max) {
+  return Math.min(max, Math.max(min, n));
+}
+
+export function toNumber(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export function deepClone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+export function normalizeThresholds(input) {
+  const t = input && typeof input === "object" ? input : {};
+  const cold = toNumber(t.cold, DEFAULT_THRESHOLDS.cold);
+  const comfort = toNumber(t.comfort, DEFAULT_THRESHOLDS.comfort);
+  const warm = toNumber(t.warm, DEFAULT_THRESHOLDS.warm);
+  // Ensure sane ordering; fall back to defaults if broken.
+  if (cold < comfort && comfort < warm) {
+    return { cold, comfort, warm };
+  }
+  return { ...DEFAULT_THRESHOLDS };
+}
+
+export function normalizeStructure(input) {
+  const s = input && typeof input === "object" ? input : {};
+  return {
+    left_wing: typeof s.left_wing === "boolean" ? s.left_wing : DEFAULT_STRUCTURE.left_wing,
+    right_wing: typeof s.right_wing === "boolean" ? s.right_wing : DEFAULT_STRUCTURE.right_wing,
+    upper_floor: typeof s.upper_floor === "boolean" ? s.upper_floor : DEFAULT_STRUCTURE.upper_floor,
+    basement: typeof s.basement === "boolean" ? s.basement : DEFAULT_STRUCTURE.basement,
+  };
+}
+
+function normalizeRoom(room, index) {
+  const r = room && typeof room === "object" ? room : {};
+  const name = typeof r.name === "string" && r.name.trim() ? r.name.trim() : `Room ${index + 1}`;
+  const entity = typeof r.entity === "string" ? r.entity.trim() : "";
+  return { name, entity };
+}
+
+export function normalizeRooms(input) {
+  const src = input && typeof input === "object" ? input : {};
+  const out = {};
+  for (const zone of ZONE_ORDER) {
+    const list = Array.isArray(src[zone]) ? src[zone] : DEFAULT_ROOMS[zone];
+    out[zone] = (Array.isArray(list) ? list : []).map((r, i) => normalizeRoom(r, i));
+  }
+  // Preserve any unknown zones? No, stick to known zones for safety.
+  return out;
+}
+
+export function normalizeConfig(config) {
+  const c = config && typeof config === "object" ? config : {};
+  return {
+    type: c.type || "custom:house-temp-card",
+    title: typeof c.title === "string" && c.title.trim() ? c.title : "House Thermal Profile",
+    subtitle: typeof c.subtitle === "string" ? c.subtitle : "",
+    outside_entity: typeof c.outside_entity === "string" ? c.outside_entity.trim() : "",
+    temperature_unit: typeof c.temperature_unit === "string" ? c.temperature_unit : "",
+    layout: typeof c.layout === "string" ? c.layout : "extension",
+    structure: normalizeStructure(c.structure),
+    thresholds: normalizeThresholds(c.thresholds),
+    rooms: normalizeRooms(c.rooms),
+  };
+}
+
+export function isZoneEnabled(zone, structure) {
+  if (zone === "attic" || zone === "ground") return true;
+  if (zone === "upper") return !!structure.upper_floor;
+  if (zone === "basement") return !!structure.basement;
+  if (zone === "left") return !!structure.left_wing;
+  if (zone === "right") return !!structure.right_wing;
+  return true;
+}
+
+export function getActiveRooms(config) {
+  const rooms = [];
+  for (const zone of ZONE_ORDER) {
+    if (!isZoneEnabled(zone, config.structure)) continue;
+    for (let i = 0; i < (config.rooms[zone] || []).length; i++) {
+      rooms.push({ zone, index: i, ...config.rooms[zone][i] });
+    }
+  }
+  return rooms;
+}
+
+export function formatTemp(value, unit) {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—";
+  const u = unit || "°C";
+  return `${Number(value).toFixed(1)} ${u}`.replace(/\s+°/, " °");
+}
+
+/**
+ * Thermal style with subtle top-to-bottom gradient and crisp matching border.
+ * Thresholds: cold < comfort < warm
+ *  < cold              => blue (cold)
+ *  cold..comfort       => green (comfort)
+ *  comfort..warm       => amber/orange (warm)
+ *  > warm              => red (hot)
+ */
+export function getThermalStyle(temp, thresholds) {
+  const t = thresholds || DEFAULT_THRESHOLDS;
+  if (temp === null || temp === undefined || Number.isNaN(temp)) {
+    return {
+      bg: "rgba(148, 163, 184, 0.10)",
+      border: "#64748b",
+      gradient: "linear-gradient(180deg, rgba(100,116,139,0.22) 0%, rgba(30,41,59,0.10) 100%)",
+      text: "#e2e8f0",
+      label: "Unknown",
+    };
+  }
+  if (temp < t.cold) {
+    return {
+      bg: "rgba(59, 130, 246, 0.22)",
+      border: "#3b82f6",
+      gradient: "linear-gradient(180deg, rgba(59,130,246,0.30) 0%, rgba(30,64,120,0.12) 100%)",
+      text: "#dbeafe",
+      label: "Cold",
+    };
+  }
+  if (temp <= t.comfort) {
+    return {
+      bg: "rgba(34, 197, 94, 0.20)",
+      border: "#22c55e",
+      gradient: "linear-gradient(180deg, rgba(34,197,94,0.28) 0%, rgba(20,83,45,0.10) 100%)",
+      text: "#dcfce7",
+      label: "Comfort",
+    };
+  }
+  if (temp <= t.warm) {
+    return {
+      bg: "rgba(245, 158, 11, 0.22)",
+      border: "#f59e0b",
+      gradient: "linear-gradient(180deg, rgba(245,158,11,0.30) 0%, rgba(120,53,15,0.10) 100%)",
+      text: "#fef3c7",
+      label: "Warm",
+    };
+  }
+  return {
+    bg: "rgba(239, 68, 68, 0.24)",
+    border: "#ef4444",
+    gradient: "linear-gradient(180deg, rgba(239,68,68,0.30) 0%, rgba(127,29,29,0.10) 100%)",
+    text: "#fee2e2",
+    label: "Hot",
+  };
+}
+
+export function getEntityDisplay(hass, entityId, unitFallback) {
+  if (!entityId) {
+    return { value: null, display: "—", unit: unitFallback || "°C", missing: false };
+  }
+  const stateObj = hass?.states?.[entityId];
+  if (!stateObj) {
+    return { value: null, display: "—", unit: unitFallback || "°C", missing: true };
+  }
+  if (stateObj.state === "unavailable" || stateObj.state === "unknown") {
+    return { value: null, display: stateObj.state, unit: unitFallback || "°C", missing: false };
+  }
+  const raw = stateObj.state;
+  const num = parseFloat(raw);
+  const unit = stateObj.attributes?.unit_of_measurement || unitFallback || "°C";
+  if (Number.isNaN(num)) {
+    return { value: null, display: String(raw), unit, missing: false };
+  }
+  return { value: num, display: formatTemp(num, unit), unit, missing: false };
+}
+
+export function computeStats(roomReadings) {
+  const vals = roomReadings.filter((r) => typeof r.value === "number" && !Number.isNaN(r.value));
+  if (vals.length === 0) {
+    return { avg: null, min: null, max: null, minRoom: null, maxRoom: null, count: 0 };
+  }
+  let sum = 0;
+  let minRoom = vals[0];
+  let maxRoom = vals[0];
+  for (const r of vals) {
+    sum += r.value;
+    if (r.value < minRoom.value) minRoom = r;
+    if (r.value > maxRoom.value) maxRoom = r;
+  }
+  return {
+    avg: sum / vals.length,
+    min: minRoom.value,
+    max: maxRoom.value,
+    minRoom,
+    maxRoom,
+    count: vals.length,
+  };
+}

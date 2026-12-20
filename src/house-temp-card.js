@@ -1,0 +1,792 @@
+import { DEFAULT_LAYOUT, LAYOUT_PRESETS, ZONE_LABELS } from "./constants.js";
+import {
+  computeStats,
+  escapeHtml,
+  formatTemp,
+  getEntityDisplay,
+  getThermalStyle,
+  isZoneEnabled,
+  normalizeConfig,
+} from "./utils.js";
+
+export class HouseTempCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = null;
+    this._hass = null;
+    this._lastSnapshot = "";
+  }
+
+  static getConfigElement() {
+    return document.createElement("house-temp-card-editor");
+  }
+
+  static getStubConfig() {
+    const preset = LAYOUT_PRESETS.extension;
+    return {
+      title: "House Thermal Profile",
+      outside_entity: "",
+      layout: "extension",
+      structure: { ...preset.structure },
+      thresholds: { cold: 18, comfort: 22.5, warm: 25 },
+      rooms: JSON.parse(JSON.stringify(preset.rooms)),
+    };
+  }
+
+  setConfig(config) {
+    this._config = normalizeConfig(config);
+    this._lastSnapshot = "";
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._config) return;
+    const snap = this._snapshot();
+    if (snap !== this._lastSnapshot) {
+      this._lastSnapshot = snap;
+      this._render();
+    }
+  }
+
+  getCardSize() {
+    if (!this._config) return 4;
+    let rows = 1; // roof
+    if (this._config.structure.upper_floor) rows += 1;
+    rows += 1; // ground
+    if (this._config.structure.basement) rows += 1;
+    return Math.max(3, rows + 1);
+  }
+
+  getGridOptions() {
+    return { rows: 6, columns: 12, min_rows: 4, min_columns: 6 };
+  }
+
+  _snapshot() {
+    if (!this._config || !this._hass) return "";
+    const ids = [];
+    if (this._config.outside_entity) ids.push(this._config.outside_entity);
+    for (const zone of Object.keys(this._config.rooms)) {
+      for (const room of this._config.rooms[zone] || []) {
+        if (room.entity) ids.push(room.entity);
+      }
+    }
+    return ids
+      .map((id) => {
+        const s = this._hass.states[id];
+        if (!s) return `${id}:missing`;
+        const u = s.attributes?.unit_of_measurement || "";
+        return `${id}:${s.state}:${u}`;
+      })
+      .join("|");
+  }
+
+  _fireMoreInfo(entityId) {
+    if (!entityId) return;
+    this.dispatchEvent(
+      new CustomEvent("hass-more-info", {
+        bubbles: true,
+        composed: true,
+        detail: { entityId },
+      })
+    );
+  }
+
+  _getRoomReading(zone, index) {
+    const room = (this._config.rooms[zone] || [])[index];
+    if (!room) return null;
+    const info = getEntityDisplay(this._hass, room.entity, this._config.temperature_unit || "°C");
+    return {
+      zone,
+      index,
+      name: room.name || "Room",
+      entity: room.entity || "",
+      value: info.value,
+      display: info.display,
+      unit: info.unit,
+      missing: info.missing,
+    };
+  }
+
+  _getZoneReadings(zone) {
+    const list = this._config.rooms[zone] || [];
+    return list.map((_, i) => this._getRoomReading(zone, i)).filter(Boolean);
+  }
+
+  _renderRoomCell(reading, minH) {
+    const t = reading ? reading.value : null;
+    const style = getThermalStyle(t, this._config.thresholds);
+    const name = reading ? reading.name : "Room";
+    const display = reading ? reading.display : "—";
+    const entity = reading ? reading.entity : "";
+    const clickable = entity ? " clickable" : "";
+    const title = entity ? ` title="${escapeHtml(entity)}"` : "";
+    const dataEntity = entity ? ` data-entity="${escapeHtml(entity)}"` : "";
+    const missing = reading && reading.missing;
+    const valueText = missing ? "missing" : escapeHtml(display);
+
+    return `
+      <div class="room-cell${clickable}"${title}${dataEntity}
+           style="background:${style.gradient}; border-color:${style.border}; min-height:${minH}px;">
+        <div class="room-name" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
+        <div class="room-temp ${missing ? "is-missing" : ""}">${valueText}</div>
+      </div>
+    `;
+  }
+
+  _renderZoneGroup(zone, minH, emptyLabel) {
+    const readings = this._getZoneReadings(zone);
+    if (readings.length === 0) {
+      return `
+        <div class="zone-empty" style="min-height:${minH}px;">
+          <span>${escapeHtml(emptyLabel)}</span>
+        </div>
+      `;
+    }
+    return `
+      <div class="zone-grid" style="grid-template-columns: repeat(${readings.length}, minmax(0, 1fr));">
+        ${readings.map((r) => this._renderRoomCell(r, minH)).join("")}
+      </div>
+    `;
+  }
+
+  _renderLegend() {
+    const t = this._config.thresholds;
+    return `
+      <div class="legend" aria-label="Temperature legend">
+        <span class="legend-item"><i class="dot dot-cold"></i>&lt; ${t.cold}°</span>
+        <span class="legend-item"><i class="dot dot-comfort"></i>${t.cold}–${t.comfort}°</span>
+        <span class="legend-item"><i class="dot dot-warm"></i>${t.comfort}–${t.warm}°</span>
+        <span class="legend-item"><i class="dot dot-hot"></i>&gt; ${t.warm}°</span>
+      </div>
+    `;
+  }
+
+  _renderHeader(stats, outside) {
+    const title = this._config.title || "House Thermal Profile";
+    const preset = LAYOUT_PRESETS[this._config.layout];
+    const subtitle = this._config.subtitle || (preset ? preset.subtitle : "House cross-section");
+    const activeCount = stats.count;
+    const subtitleText = `${subtitle} · ${activeCount} sensor${activeCount === 1 ? "" : "s"}`;
+
+    const outsideBadge = (this._config.outside_entity || outside.display !== "—")
+      ? `
+        <div class="badge ${this._config.outside_entity ? "clickable" : ""}" id="outside-badge" ${this._config.outside_entity ? `data-entity="${escapeHtml(this._config.outside_entity)}" title="${escapeHtml(this._config.outside_entity)}"` : ""}>
+          <div class="badge-label">Outside</div>
+          <div class="badge-value badge-value-outside">${escapeHtml(outside.display)}</div>
+        </div>
+      `
+      : "";
+
+    const avgDisplay = stats.avg === null ? "—" : formatTemp(stats.avg, this._config.temperature_unit || outside.unit || "°C");
+    const avgBadge = `
+      <div class="badge">
+        <div class="badge-label">Avg inside</div>
+        <div class="badge-value badge-value-avg">${escapeHtml(avgDisplay)}</div>
+      </div>
+    `;
+
+    return `
+      <div class="card-header">
+        <div class="title-block">
+          <div class="card-title">${escapeHtml(title)}</div>
+          <div class="card-subtitle">${escapeHtml(subtitleText)}</div>
+        </div>
+        <div class="badges">
+          ${outsideBadge}
+          ${avgBadge}
+        </div>
+      </div>
+    `;
+  }
+
+  _renderFooter(stats) {
+    const cold = stats.minRoom
+      ? `${stats.minRoom.name} (${formatTemp(stats.minRoom.value, stats.minRoom.unit || this._config.temperature_unit || "°C")})`
+      : "—";
+    const warm = stats.maxRoom
+      ? `${stats.maxRoom.name} (${formatTemp(stats.maxRoom.value, stats.maxRoom.unit || this._config.temperature_unit || "°C")})`
+      : "—";
+    return `
+      <div class="footer">
+        <span>Coldest: <strong class="coldest">${escapeHtml(cold)}</strong></span>
+        <span>Warmest: <strong class="warmest">${escapeHtml(warm)}</strong></span>
+      </div>
+    `;
+  }
+
+  _renderSplitCanvas(atticReading) {
+    const atticStyle = getThermalStyle(atticReading ? atticReading.value : null, this._config.thresholds);
+    const atticName = atticReading ? atticReading.name : "Attic";
+    const atticTemp = atticReading ? atticReading.display : "—";
+    const atticEntityAttr = atticReading && atticReading.entity ? ` data-entity="${escapeHtml(atticReading.entity)}"` : "";
+    const atticClickable = atticReading && atticReading.entity ? " clickable" : "";
+    const atticTitle = atticReading && atticReading.entity ? ` title="${escapeHtml(atticReading.entity)}"` : "";
+
+    const showUpper = this._config.structure.upper_floor;
+    const showBasement = this._config.structure.basement;
+    const showRight = this._config.structure.right_wing;
+
+    return `
+      <div class="house-canvas">
+        <div class="grid-12 align-end">
+          <div class="col-span-7">
+            <div class="attic-wrap${atticClickable}"${atticEntityAttr}${atticTitle}>
+              <svg viewBox="0 0 280 82" class="roof-svg" preserveAspectRatio="none" aria-hidden="true">
+                <polygon points="140,6 276,80 4,80" fill="${atticStyle.bg}" stroke="${atticStyle.border}" stroke-width="2" stroke-linejoin="round"></polygon>
+                <polyline points="-6,84 140,4 286,84" fill="none" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></polyline>
+              </svg>
+              <div class="attic-label">
+                <span class="attic-name">${escapeHtml(atticName)}</span>
+                <span class="attic-temp">${escapeHtml(atticTemp)}</span>
+              </div>
+            </div>
+          </div>
+          <div class="col-span-5"></div>
+
+          ${showUpper ? `
+            <div class="col-span-7 house-shell border-top">
+              ${this._renderZoneGroup("upper", 68, "No 2nd floor rooms")}
+            </div>
+          ` : `
+            <div class="col-span-7"></div>
+          `}
+          <div class="col-span-5 split-right-roof">
+            ${showRight ? `
+              <svg viewBox="0 0 200 44" class="wing-roof-svg" preserveAspectRatio="none" aria-hidden="true">
+                <line x1="0" y1="6" x2="206" y2="43" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></line>
+              </svg>
+            ` : ""}
+          </div>
+
+          <div class="col-span-7 house-shell ground-line border-top">
+            ${this._renderZoneGroup("ground", 72, "No 1st floor rooms")}
+          </div>
+          ${showRight ? `
+            <div class="col-span-5 wing-shell border-top border-right border-bottom">
+              ${this._renderZoneGroup("right", 72, "No right wing rooms")}
+            </div>
+          ` : `<div class="col-span-5"></div>`}
+
+          ${showBasement ? `
+            <div class="col-span-7 basement-shell">
+              ${this._renderZoneGroup("basement", 60, "No basement rooms")}
+            </div>
+            <div class="col-span-5"></div>
+          ` : ""}
+        </div>
+      </div>
+    `;
+  }
+
+  _renderExtensionCanvas(atticReading) {
+    const atticStyle = getThermalStyle(atticReading ? atticReading.value : null, this._config.thresholds);
+    const atticName = atticReading ? atticReading.name : "Attic";
+    const atticTemp = atticReading ? atticReading.display : "—";
+    const atticEntityAttr = atticReading && atticReading.entity ? ` data-entity="${escapeHtml(atticReading.entity)}"` : "";
+    const atticClickable = atticReading && atticReading.entity ? " clickable" : "";
+    const atticTitle = atticReading && atticReading.entity ? ` title="${escapeHtml(atticReading.entity)}"` : "";
+
+    const leftCols = this._config.structure.left_wing ? 3 : 0;
+    const rightCols = this._config.structure.right_wing ? 3 : 0;
+    const centerCols = 12 - leftCols - rightCols;
+    const showUpper = this._config.structure.upper_floor;
+    const showBasement = this._config.structure.basement;
+
+    return `
+      <div class="house-canvas">
+        <div class="grid-12 align-end">
+          <!-- Roof row -->
+          ${leftCols ? `<div class="col-span-${leftCols}"></div>` : ""}
+          <div class="col-span-${centerCols}">
+            <div class="attic-wrap${atticClickable}"${atticEntityAttr}${atticTitle}>
+              <svg viewBox="0 0 280 84" class="roof-svg" preserveAspectRatio="none" aria-hidden="true">
+                <polygon points="140,6 276,82 4,82" fill="${atticStyle.bg}" stroke="${atticStyle.border}" stroke-width="2" stroke-linejoin="round"></polygon>
+                <polyline points="-6,86 140,4 286,86" fill="none" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></polyline>
+                <rect x="202" y="16" width="18" height="30" rx="2" fill="#1c1c1c" stroke="rgba(255,255,255,0.32)" stroke-width="2"></rect>
+              </svg>
+              <div class="attic-label">
+                <span class="attic-name">${escapeHtml(atticName)}</span>
+                <span class="attic-temp">${escapeHtml(atticTemp)}</span>
+              </div>
+            </div>
+          </div>
+          ${rightCols ? `<div class="col-span-${rightCols}"></div>` : ""}
+
+          <!-- 2nd floor -->
+          ${showUpper ? `
+            ${leftCols ? `<div class="col-span-${leftCols}"></div>` : ""}
+            <div class="col-span-${centerCols} house-shell border-top">
+              ${this._renderZoneGroup("upper", 70, "No 2nd floor rooms")}
+            </div>
+            ${rightCols ? `<div class="col-span-${rightCols}"></div>` : ""}
+          ` : ""}
+
+          <!-- 1st floor -->
+          ${this._config.structure.left_wing ? `
+            <div class="col-span-${leftCols} wing-col-left">
+              <svg viewBox="0 0 100 22" class="wing-roof-svg" preserveAspectRatio="none" aria-hidden="true">
+                <line x1="-4" y1="21" x2="100" y2="3" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></line>
+              </svg>
+              <div class="wing-shell border-left border-top border-bottom-thick">
+                ${this._renderZoneGroup("left", 72, "No left wing rooms")}
+              </div>
+            </div>
+          ` : ""}
+
+          <div class="col-span-${centerCols} house-shell ground-line border-top">
+            ${this._renderZoneGroup("ground", 72, "No 1st floor rooms")}
+          </div>
+
+          ${this._config.structure.right_wing ? `
+            <div class="col-span-${rightCols} wing-col-right">
+              <svg viewBox="0 0 120 26" class="wing-roof-svg" preserveAspectRatio="none" aria-hidden="true">
+                <line x1="0" y1="3" x2="125" y2="25" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></line>
+              </svg>
+              <div class="wing-shell border-right border-top border-bottom-thick">
+                ${this._renderZoneGroup("right", 72, "No right wing rooms")}
+              </div>
+            </div>
+          ` : ""}
+
+          <!-- Basement -->
+          ${showBasement ? `
+            <div class="col-span-${leftCols + 1}"></div>
+            <div class="col-span-${Math.max(4, centerCols - 2)} basement-shell">
+              ${this._renderZoneGroup("basement", 60, "No basement rooms")}
+            </div>
+            <div class="col-span-${rightCols + 1}"></div>
+          ` : ""}
+        </div>
+      </div>
+    `;
+  }
+
+  _render() {
+    if (!this._config || !this.shadowRoot) return;
+
+    const outside = getEntityDisplay(this._hass, this._config.outside_entity, this._config.temperature_unit || "°C");
+
+    // Collect readings for stats (only enabled zones, excluding nothing; attic counts too).
+    const allReadings = [];
+    for (const zone of ["attic", "upper", "left", "ground", "right", "basement"]) {
+      if (!isZoneEnabled(zone, this._config.structure)) continue;
+      for (const r of this._getZoneReadings(zone)) allReadings.push(r);
+    }
+    const stats = computeStats(allReadings);
+    const atticReading = this._getRoomReading("attic", 0);
+
+    const isSplit = this._config.layout === "split";
+    const canvas = isSplit ? this._renderSplitCanvas(atticReading) : this._renderExtensionCanvas(atticReading);
+
+    this.shadowRoot.innerHTML = `
+      <style>${this._styles()}</style>
+      <ha-card>
+        <div class="card-inner">
+          <div class="top-row">
+            <div class="chip">2D House Thermal Slice</div>
+            ${this._renderLegend()}
+          </div>
+          ${this._renderHeader(stats, outside)}
+          ${canvas}
+          ${this._renderFooter(stats)}
+        </div>
+      </ha-card>
+    `;
+
+    this._bindInteractions();
+  }
+
+  _bindInteractions() {
+    this.shadowRoot.querySelectorAll("[data-entity]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const entityId = el.getAttribute("data-entity");
+        if (entityId) this._fireMoreInfo(entityId);
+      });
+    });
+  }
+
+  _styles() {
+    return `
+      :host {
+        display: block;
+        --htc-bg: var(--ha-card-background, #16171a);
+        --htc-surface: #16171a;
+        --htc-surface-2: rgba(255,255,255,0.04);
+        --htc-border: rgba(255,255,255,0.08);
+        --htc-border-strong: rgba(255,255,255,0.28);
+        --htc-text: #f1f5f9;
+        --htc-muted: rgba(255,255,255,0.62);
+        --htc-muted-2: rgba(255,255,255,0.42);
+        --htc-accent: #38bdf8;
+        color: var(--htc-text);
+        font-family: var(--ha-card-header-font-family, var(--primary-font-family, 'Inter', system-ui, -apple-system, sans-serif));
+      }
+      ha-card {
+        background: var(--htc-bg);
+        border: 1px solid var(--htc-border);
+        border-radius: 16px;
+        box-shadow: none;
+        overflow: hidden;
+        color: var(--htc-text);
+      }
+      .card-inner {
+        padding: 18px 20px 16px;
+        box-sizing: border-box;
+      }
+
+      /* Top row */
+      .top-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 14px;
+        flex-wrap: wrap;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(56, 189, 248, 0.12);
+        border: 1px solid rgba(56, 189, 248, 0.28);
+        color: #7dd3fc;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+      .legend {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        font-size: 10px;
+        color: var(--htc-muted);
+      }
+      .legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        white-space: nowrap;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        display: inline-block;
+        flex-shrink: 0;
+      }
+      .dot-cold { background: #3b82f6; }
+      .dot-comfort { background: #22c55e; }
+      .dot-warm { background: #f59e0b; }
+      .dot-hot { background: #ef4444; }
+
+      /* Header */
+      .card-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 16px;
+      }
+      .title-block { min-width: 0; }
+      .card-title {
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 1.2;
+        color: #f8fafc;
+        letter-spacing: -0.01em;
+        margin: 0;
+      }
+      .card-subtitle {
+        margin-top: 4px;
+        font-size: 12px;
+        color: var(--htc-muted);
+        line-height: 1.3;
+      }
+      .badges {
+        display: flex;
+        align-items: stretch;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+      .badge {
+        padding: 7px 10px;
+        border-radius: 10px;
+        background: var(--htc-surface-2);
+        border: 1px solid rgba(255,255,255,0.10);
+        min-width: 72px;
+        box-sizing: border-box;
+      }
+      .badge-label {
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--htc-muted-2);
+        margin-bottom: 4px;
+        white-space: nowrap;
+      }
+      .badge-value {
+        font-size: 13px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.2;
+        white-space: nowrap;
+      }
+      .badge-value-outside { color: #7dd3fc; }
+      .badge-value-avg { color: #86efac; }
+
+      /* Canvas / structure */
+      .house-canvas {
+        padding: 8px 6px 10px;
+        user-select: none;
+      }
+      .grid-12 {
+        display: grid;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        gap: 0;
+        width: 100%;
+      }
+      .align-end { align-items: end; }
+      .col-span-1 { grid-column: span 1; }
+      .col-span-2 { grid-column: span 2; }
+      .col-span-3 { grid-column: span 3; }
+      .col-span-4 { grid-column: span 4; }
+      .col-span-5 { grid-column: span 5; }
+      .col-span-6 { grid-column: span 6; }
+      .col-span-7 { grid-column: span 7; }
+      .col-span-8 { grid-column: span 8; }
+      .col-span-9 { grid-column: span 9; }
+      .col-span-10 { grid-column: span 10; }
+      .col-span-11 { grid-column: span 11; }
+      .col-span-12 { grid-column: span 12; }
+
+      .house-shell {
+        position: relative;
+        border-left: 3px solid rgba(255,255,255,0.25);
+        border-right: 3px solid rgba(255,255,255,0.25);
+        border-bottom: 4px solid rgba(255,255,255,0.35);
+        background: linear-gradient(180deg, rgba(255,255,255,0.02) 0%, rgba(0,0,0,0.20) 100%);
+        padding: 6px;
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      .house-shell.border-top {
+        border-top: 2px solid rgba(255,255,255,0.25);
+      }
+      .ground-line {
+        position: relative;
+      }
+      .ground-line::before,
+      .ground-line::after {
+        content: "";
+        position: absolute;
+        bottom: -2px;
+        width: 22px;
+        height: 3px;
+        background: repeating-linear-gradient(
+          -45deg,
+          rgba(163, 163, 163, 0.45),
+          rgba(163, 163, 163, 0.45) 3px,
+          transparent 3px,
+          transparent 6px
+        );
+        pointer-events: none;
+      }
+      .ground-line::before { left: -25px; }
+      .ground-line::after { right: -25px; }
+
+      .wing-shell {
+        background: rgba(255,255,255,0.02);
+        padding: 6px;
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      .border-top { border-top: 2px solid rgba(255,255,255,0.25); }
+      .border-right { border-right: 2px solid rgba(255,255,255,0.25); }
+      .border-left { border-left: 2px solid rgba(255,255,255,0.30); }
+      .border-bottom { border-bottom: 2px solid rgba(255,255,255,0.25); }
+      .border-bottom-thick { border-bottom: 4px solid rgba(255,255,255,0.30); }
+
+      .basement-shell {
+        border-left: 2px solid rgba(255,255,255,0.20);
+        border-right: 2px solid rgba(255,255,255,0.20);
+        border-bottom: 2px solid rgba(255,255,255,0.20);
+        border-radius: 0 0 12px 12px;
+        background: rgba(0,0,0,0.30);
+        padding: 6px;
+        box-sizing: border-box;
+        min-width: 0;
+      }
+
+      .wing-col-left, .wing-col-right {
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        min-width: 0;
+      }
+      .wing-roof-svg {
+        width: 100%;
+        height: 26px;
+        display: block;
+        overflow: visible;
+      }
+      .split-right-roof {
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        min-width: 0;
+      }
+
+      /* Roof / attic */
+      .attic-wrap {
+        position: relative;
+        width: 100%;
+      }
+      .roof-svg {
+        width: 100%;
+        height: auto;
+        display: block;
+        overflow: visible;
+      }
+      .attic-label {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 8px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        pointer-events: none;
+        text-align: center;
+        padding: 0 10px;
+      }
+      .attic-name {
+        font-size: 10px;
+        font-weight: 500;
+        color: #d4d4d8;
+        line-height: 1.2;
+        text-shadow: 0 1px 2px rgba(0,0,0,0.6);
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .attic-temp {
+        font-size: 14px;
+        font-weight: 700;
+        color: #ffffff;
+        line-height: 1.1;
+        font-variant-numeric: tabular-nums;
+        text-shadow: 0 1px 2px rgba(0,0,0,0.6);
+      }
+
+      /* Zone / rooms */
+      .zone-grid {
+        display: grid;
+        gap: 6px;
+        width: 100%;
+        min-width: 0;
+      }
+      .zone-empty {
+        border: 1px dashed rgba(255,255,255,0.15);
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #6b7280;
+        font-size: 11px;
+        padding: 8px;
+        box-sizing: border-box;
+        background: rgba(255,255,255,0.01);
+      }
+      .room-cell {
+        border: 1px solid rgba(255,255,255,0.2);
+        border-radius: 10px;
+        padding: 10px 10px 9px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 10px;
+        min-width: 0;
+        box-sizing: border-box;
+        transition: filter 0.15s ease, transform 0.1s ease;
+      }
+      .room-cell:hover {
+        filter: brightness(1.12);
+      }
+      .room-name {
+        font-size: 11px;
+        font-weight: 500;
+        color: #e5e7eb;
+        line-height: 1.25;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-width: 0;
+      }
+      .room-temp {
+        font-size: 18px;
+        font-weight: 700;
+        color: #ffffff;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.01em;
+      }
+      .room-temp.is-missing {
+        font-size: 12px;
+        font-weight: 600;
+        color: #94a3b8;
+        text-transform: capitalize;
+      }
+
+      .clickable {
+        cursor: pointer;
+      }
+      .clickable:focus-visible {
+        outline: 2px solid var(--htc-accent);
+        outline-offset: 2px;
+      }
+
+      /* Footer */
+      .footer {
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid var(--htc-border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        font-size: 12px;
+        color: var(--htc-muted);
+      }
+      .footer strong {
+        font-weight: 600;
+      }
+      .coldest { color: #93c5fd; }
+      .warmest { color: #fcd34d; }
+
+      @media (max-width: 640px) {
+        .card-inner { padding: 14px; }
+        .card-header {
+          flex-direction: column;
+          align-items: flex-start;
+        }
+        .badges { width: 100%; }
+        .badge { flex: 1; }
+        .room-temp { font-size: 16px; }
+        .house-canvas { padding: 6px 0 8px; }
+        .ground-line::before, .ground-line::after { display: none; }
+        .legend { gap: 8px; }
+      }
+    `;
+  }
+}

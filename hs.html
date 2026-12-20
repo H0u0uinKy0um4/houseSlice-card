@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>House Thermal Cross-Section Card</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #111111;
+      color: #e5e5e5;
+      margin: 0;
+    }
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .ha-card {
+      background-color: #1c1c1c;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 16px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+    }
+    /* Cross-section architectural frame */
+    .house-shell {
+      position: relative;
+      border-left: 3px solid rgba(255, 255, 255, 0.25);
+      border-right: 3px solid rgba(255, 255, 255, 0.25);
+      border-bottom: 4px solid rgba(255, 255, 255, 0.35);
+      background: linear-gradient(180deg, rgba(255,255,255,0.02) 0%, rgba(0,0,0,0.2) 100%);
+    }
+    .ground-line {
+      position: relative;
+    }
+    .ground-line::before,
+    .ground-line::after {
+      content: "";
+      position: absolute;
+      bottom: -2px;
+      width: 24px;
+      height: 3px;
+      background: repeating-linear-gradient(
+        -45deg,
+        rgba(163, 163, 163, 0.45),
+        rgba(163, 163, 163, 0.45) 3px,
+        transparent 3px,
+        transparent 6px
+      );
+    }
+    .ground-line::before { left: -27px; }
+    .ground-line::after { right: -27px; }
+
+    .room-box {
+      transition: background-color 0.25s ease, border-color 0.25s ease, transform 0.12s ease;
+    }
+    .room-box:hover {
+      filter: brightness(1.12);
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #2b2d30;
+      height: 5px;
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #38bdf8;
+      cursor: pointer;
+      border: 2px solid #111;
+    }
+  </style>
+</head>
+<body class="min-h-screen p-4 sm:p-6">
+
+  <div class="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+    <!-- =============================================================== -->
+    <!-- LEFT: 2D HOUSE CROSS-SECTION CARD (Showed Card)                 -->
+    <!-- =============================================================== -->
+    <section class="lg:col-span-7 flex flex-col gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div class="flex items-center gap-2">
+          <span class="mono text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/30">
+            2D House Thermal Slice
+          </span>
+          <!-- House Silhouette Presets -->
+          <div class="inline-flex bg-[#18191b] border border-white/10 rounded-lg p-0.5 text-[11px]">
+            <button type="button" data-house="extension" class="house-preset-btn px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-medium transition">
+              2222 / 111111111 / 000
+            </button>
+            <button type="button" data-house="split" class="house-preset-btn px-2 py-0.5 rounded text-[#9b9b9b] hover:text-white transition">
+              Split-Level
+            </button>
+            <button type="button" data-house="classic" class="house-preset-btn px-2 py-0.5 rounded text-[#9b9b9b] hover:text-white transition">
+              Classic Box
+            </button>
+          </div>
+        </div>
+        <div class="flex items-center gap-3 text-[11px] text-[#9b9b9b]">
+          <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-[#3b82f6]"></i>&lt;19°</span>
+          <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-[#22c55e]"></i>19–22.5°</span>
+          <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-[#f59e0b]"></i>22.5–25°</span>
+          <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-[#ef4444]"></i>&gt;25°</span>
+        </div>
+      </div>
+
+      <div class="ha-card p-5 sm:p-6">
+        <!-- Card Header -->
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h1 class="text-base font-semibold text-white">House Thermal Profile</h1>
+            <p id="house-subtitle" class="text-xs text-[#8e8e8e]">Main House + Side Garage &amp; Expansion · 11 Sensors</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <div class="px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-right">
+              <div class="text-[10px] uppercase tracking-wider text-[#8e8e8e]">Outside</div>
+              <div id="outside-readout" class="mono text-xs font-semibold text-sky-300">4.5 °C</div>
+            </div>
+            <div class="px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-right">
+              <div class="text-[10px] uppercase tracking-wider text-[#8e8e8e]">Avg Inside</div>
+              <div id="avg-readout" class="mono text-xs font-semibold text-emerald-300">21.3 °C</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SIDE WINGS & STRUCTURE TOGGLES -->
+        <div class="mb-4 pb-3 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[#7c7c7c] mr-1 font-medium">Structure:</span>
+            <button type="button" id="toggle-left-wing" class="struct-toggle px-2.5 py-1 rounded-lg border transition font-medium bg-sky-500/15 border-sky-400/40 text-sky-300">
+              + Left Expansion
+            </button>
+            <button type="button" id="toggle-right-garage" class="struct-toggle px-2.5 py-1 rounded-lg border transition font-medium bg-sky-500/15 border-sky-400/40 text-sky-300">
+              + Right Garage
+            </button>
+            <button type="button" id="toggle-upper-floor" class="struct-toggle px-2.5 py-1 rounded-lg border transition font-medium bg-sky-500/15 border-sky-400/40 text-sky-300">
+              2nd Floor (2222)
+            </button>
+            <button type="button" id="toggle-basement" class="struct-toggle px-2.5 py-1 rounded-lg border transition font-medium bg-sky-500/15 border-sky-400/40 text-sky-300">
+              Partial Basement (000)
+            </button>
+          </div>
+          <button type="button" id="toggle-edit-rooms" class="px-2.5 py-1 rounded-lg border border-white/15 bg-white/[0.05] hover:bg-white/10 text-[#e5e5e5] font-medium transition">
+            Edit Rooms
+          </button>
+        </div>
+
+        <!-- DYNAMIC 2D ARCHITECTURAL CROSS-SECTION CONTAINER -->
+        <div id="house-canvas" class="px-2 sm:px-4 pt-2 pb-4 select-none"></div>
+
+        <!-- Bottom Min/Max Summary Strip -->
+        <div class="mt-2 pt-3 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs text-[#9b9b9b]">
+          <span>Coldest: <strong id="coldest-room" class="text-sky-300 font-medium">Cellar (14.5°C)</strong></span>
+          <span>Warmest: <strong id="warmest-room" class="text-amber-300 font-medium">Boiler Room (25.4°C)</strong></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- =============================================================== -->
+    <!-- RIGHT: ADD/REMOVE ROOMS + LIVE SENSOR SIMULATOR                 -->
+    <!-- =============================================================== -->
+    <section class="lg:col-span-5 flex flex-col gap-3">
+      <div class="flex items-center justify-between px-1">
+        <span class="mono text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+          Rooms &amp; Sensors
+        </span>
+        <button id="preset-winter" type="button" class="text-[11px] px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/10 text-[#ccc] border border-white/10 transition">
+          Reset Profile
+        </button>
+      </div>
+
+      <div class="ha-card p-4 flex flex-col gap-3 max-h-[680px] overflow-y-auto">
+        <!-- Add Room Bar -->
+        <div class="bg-[#141414] border border-white/10 rounded-xl p-2.5 flex flex-col gap-2">
+          <div class="text-[10px] font-semibold uppercase tracking-wider text-[#8e8e8e]">Add Room to Floor / Wing</div>
+          <div class="flex items-center gap-1.5">
+            <select id="new-room-zone" class="bg-[#1c1c1c] border border-white/15 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400">
+              <option value="upper">2nd Floor</option>
+              <option value="ground" selected>1st Floor</option>
+              <option value="basement">Basement</option>
+              <option value="left">Left Wing</option>
+              <option value="right">Right Wing</option>
+            </select>
+            <input id="new-room-name" type="text" placeholder="Room name (e.g. Study)" class="bg-[#1c1c1c] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400 flex-1 min-w-0" />
+            <button id="add-room-btn" type="button" class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#0b0f14] font-semibold text-xs transition shrink-0">
+              + Add
+            </button>
+          </div>
+        </div>
+
+        <!-- Outside Temp -->
+        <div class="bg-[#141414] border border-white/10 rounded-xl px-3 py-2 flex flex-col gap-1">
+          <div class="flex justify-between text-xs">
+            <span class="text-sky-300 font-medium">Outside Sensor</span>
+            <span id="sim-outside-val" class="mono font-semibold text-white">4.5 °C</span>
+          </div>
+          <input id="sim-outside" type="range" min="-15" max="35" step="0.5" value="4.5" class="w-full" />
+        </div>
+
+        <div id="room-sliders" class="flex flex-col gap-2"></div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    const ZONE_LABELS = {
+      attic: "Roof",
+      upper: "2nd Floor",
+      ground: "1st Floor",
+      basement: "Basement",
+      left: "Left Wing",
+      right: "Right Wing"
+    };
+
+    const HOUSE_PRESETS = {
+      extension: {
+        subtitle: "2222 / 111111111 / 000 · Main House + Side Expansion & Garage",
+        outside: 4.5,
+        options: { leftWing: true, rightGarage: true, upperFloor: true, basement: true },
+        rooms: [
+          { id: "attic",   zone: "attic",    name: "Attic",          temp: 16.0, locked: true },
+          { id: "bed1",    zone: "upper",    name: "Master Bed",     temp: 20.5 },
+          { id: "bath",    zone: "upper",    name: "Bathroom",       temp: 23.8 },
+          { id: "bed2",    zone: "upper",    name: "Kids Room",      temp: 21.2 },
+          { id: "porch",   zone: "left",     name: "Side Expansion", temp: 18.6 },
+          { id: "kitchen", zone: "ground",   name: "Kitchen",        temp: 22.6 },
+          { id: "living",  zone: "ground",   name: "Living Room",    temp: 22.0 },
+          { id: "garage",  zone: "right",    name: "Side Garage",    temp: 12.8 },
+          { id: "storage", zone: "basement", name: "Cellar",         temp: 14.5 },
+          { id: "utility", zone: "basement", name: "Boiler Room",    temp: 25.4 }
+        ]
+      },
+      split: {
+        subtitle: "Split-Level Wing + Loft Dormer",
+        outside: 4.5,
+        options: { leftWing: false, rightGarage: true, upperFloor: true, basement: true },
+        rooms: [
+          { id: "attic",   zone: "attic",    name: "Loft Studio",  temp: 21.8, locked: true },
+          { id: "bed1",    zone: "upper",    name: "Master Bed",   temp: 20.2 },
+          { id: "bath",    zone: "upper",    name: "Bathroom",     temp: 24.1 },
+          { id: "kitchen", zone: "ground",   name: "Kitchen",      temp: 22.9 },
+          { id: "hall",    zone: "ground",   name: "Entry Hall",   temp: 19.1 },
+          { id: "living",  zone: "ground",   name: "Living Room",  temp: 22.3 },
+          { id: "bed2",    zone: "right",    name: "Guest Wing",   temp: 19.5 },
+          { id: "office",  zone: "right",    name: "Home Office",  temp: 21.6 },
+          { id: "storage", zone: "basement", name: "Wine Cellar",  temp: 13.8 },
+          { id: "utility", zone: "basement", name: "Utility Room", temp: 24.8 }
+        ]
+      },
+      classic: {
+        subtitle: "Symmetrical 3-Story + Attic",
+        outside: 4.5,
+        options: { leftWing: false, rightGarage: false, upperFloor: true, basement: true },
+        rooms: [
+          { id: "attic",   zone: "attic",    name: "Attic",        temp: 16.0, locked: true },
+          { id: "bed1",    zone: "upper",    name: "Master Bed",   temp: 20.5 },
+          { id: "bath",    zone: "upper",    name: "Bathroom",     temp: 23.8 },
+          { id: "bed2",    zone: "upper",    name: "Kids Room",    temp: 21.2 },
+          { id: "kitchen", zone: "ground",   name: "Kitchen",      temp: 22.6 },
+          { id: "hall",    zone: "ground",   name: "Hallway",      temp: 19.8 },
+          { id: "living",  zone: "ground",   name: "Living Room",  temp: 22.0 },
+          { id: "office",  zone: "ground",   name: "Office",       temp: 21.4 },
+          { id: "storage", zone: "basement", name: "Cellar",       temp: 14.5 },
+          { id: "utility", zone: "basement", name: "Boiler Room",  temp: 25.4 },
+          { id: "garage",  zone: "basement", name: "Garage",       temp: 15.8 }
+        ]
+      }
+    };
+
+    let currentPresetKey = "extension";
+    let outsideTemp = HOUSE_PRESETS[currentPresetKey].outside;
+    let structureOpts = { ...HOUSE_PRESETS[currentPresetKey].options };
+    let rooms = JSON.parse(JSON.stringify(HOUSE_PRESETS[currentPresetKey].rooms));
+    let editRoomsMode = false;
+
+    function syncToggleButtons() {
+      const map = {
+        "toggle-left-wing": structureOpts.leftWing,
+        "toggle-right-garage": structureOpts.rightGarage,
+        "toggle-upper-floor": structureOpts.upperFloor,
+        "toggle-basement": structureOpts.basement
+      };
+      Object.entries(map).forEach(([id, active]) => {
+        const btn = document.getElementById(id);
+        if (!btn) return;
+        btn.classList.toggle("bg-sky-500/15", active);
+        btn.classList.toggle("border-sky-400/40", active);
+        btn.classList.toggle("text-sky-300", active);
+        btn.classList.toggle("bg-white/[0.03]", !active);
+        btn.classList.toggle("border-white/10", !active);
+        btn.classList.toggle("text-[#777]", !active);
+      });
+
+      const editBtn = document.getElementById("toggle-edit-rooms");
+      if (editBtn) {
+        editBtn.classList.toggle("bg-amber-500/20", editRoomsMode);
+        editBtn.classList.toggle("border-amber-400/50", editRoomsMode);
+        editBtn.classList.toggle("text-amber-200", editRoomsMode);
+        editBtn.textContent = editRoomsMode ? "Done Editing" : "Edit Rooms";
+      }
+    }
+
+    function isZoneEnabled(zone) {
+      if (zone === "left") return structureOpts.leftWing;
+      if (zone === "right") return structureOpts.rightGarage;
+      if (zone === "upper") return structureOpts.upperFloor;
+      if (zone === "basement") return structureOpts.basement;
+      return true;
+    }
+
+    function getActiveRooms() {
+      return rooms.filter(r => isZoneEnabled(r.zone));
+    }
+
+    function getThermalStyle(t) {
+      if (t < 19.0) {
+        return { bg: "rgba(59, 130, 246, 0.22)", border: "#3b82f6" };
+      } else if (t <= 22.5) {
+        return { bg: "rgba(34, 197, 94, 0.20)", border: "#22c55e" };
+      } else if (t <= 25.0) {
+        return { bg: "rgba(245, 158, 11, 0.22)", border: "#f59e0b" };
+      }
+      return { bg: "rgba(239, 68, 68, 0.24)", border: "#ef4444" };
+    }
+
+    function removeRoomById(id) {
+      const target = rooms.find(r => r.id === id);
+      if (!target || target.locked) return;
+      rooms = rooms.filter(r => r.id !== id);
+      renderSliders();
+      renderCrossSection();
+    }
+
+    function addRoom(zone, name) {
+      const cleanName = (name || "").trim() || `Room ${rooms.length + 1}`;
+      // Auto-enable the target wing/floor if it was hidden
+      if (zone === "left") structureOpts.leftWing = true;
+      if (zone === "right") structureOpts.rightGarage = true;
+      if (zone === "upper") structureOpts.upperFloor = true;
+      if (zone === "basement") structureOpts.basement = true;
+
+      rooms.push({
+        id: `room_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        zone,
+        name: cleanName,
+        temp: 21.0
+      });
+
+      syncToggleButtons();
+      renderSliders();
+      renderCrossSection();
+    }
+
+    function roomCardHtml(r, minH = "min-h-[70px]") {
+      if (!r) return "";
+      const s = getThermalStyle(r.temp);
+      const removeBadge = (editRoomsMode && !r.locked)
+        ? `<button type="button" data-remove-id="${r.id}" title="Remove ${r.name}"
+             class="remove-room-btn ml-1 w-4 h-4 rounded bg-red-500/80 hover:bg-red-500 text-white text-[10px] font-bold flex items-center justify-center shrink-0 leading-none">×</button>`
+        : "";
+
+      return `
+        <div class="room-box rounded-lg border p-2 flex flex-col justify-between ${minH}"
+             style="background-color:${s.bg}; border-color:${s.border};">
+          <div class="flex items-start justify-between gap-1">
+            <span class="text-[11px] font-medium text-[#d4d4d4] truncate leading-tight">${r.name}</span>
+            ${removeBadge}
+          </div>
+          <span class="mono text-sm sm:text-base font-bold text-white leading-none mt-2">${r.temp.toFixed(1)}°</span>
+        </div>
+      `;
+    }
+
+    function renderZoneGroup(zoneKey, minH = "min-h-[70px]", emptyLabel = "Empty") {
+      const list = rooms.filter(r => r.zone === zoneKey);
+      if (list.length === 0) {
+        return `
+          <div class="rounded-lg border border-dashed border-white/15 p-2 flex items-center justify-center ${minH} text-[11px] text-[#666]">
+            ${emptyLabel}
+          </div>
+        `;
+      }
+      return `
+        <div class="grid gap-1.5" style="grid-template-columns: repeat(${list.length}, minmax(0, 1fr));">
+          ${list.map(r => roomCardHtml(r, minH)).join("")}
+        </div>
+      `;
+    }
+
+    function renderCrossSection() {
+      const activeRooms = getActiveRooms();
+      document.getElementById("outside-readout").textContent = `${outsideTemp.toFixed(1)} °C`;
+      document.getElementById("house-subtitle").textContent =
+        `${HOUSE_PRESETS[currentPresetKey].subtitle} · ${activeRooms.length} Active Sensors`;
+
+      let sum = 0;
+      let minRoom = activeRooms[0];
+      let maxRoom = activeRooms[0];
+      const atticRoom = rooms.find(r => r.zone === "attic") || { name: "Attic", temp: 18 };
+
+      activeRooms.forEach(r => {
+        sum += r.temp;
+        if (!minRoom || r.temp < minRoom.temp) minRoom = r;
+        if (!maxRoom || r.temp > maxRoom.temp) maxRoom = r;
+      });
+
+      const canvas = document.getElementById("house-canvas");
+      const atticStyle = getThermalStyle(atticRoom.temp);
+
+      if (currentPresetKey === "split") {
+        // SPLIT-LEVEL: Taller Left Wing (Cols 1-7) + Staggered Right Wing (Cols 8-12)
+        canvas.innerHTML = `
+          <div class="grid grid-cols-12 items-end">
+            <div class="col-span-7 relative">
+              <svg viewBox="0 0 280 82" class="w-full h-auto block overflow-visible">
+                <polygon points="140,6 276,80 4,80" fill="${atticStyle.bg}" stroke="${atticStyle.border}" stroke-width="2" stroke-linejoin="round" />
+                <polyline points="-6,84 140,4 286,84" fill="none" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round" />
+              </svg>
+              <div class="absolute inset-x-0 bottom-1.5 flex flex-col items-center pointer-events-none">
+                <span class="text-[10px] font-medium text-[#cfcfcf]">${atticRoom.name}</span>
+                <span class="mono text-sm font-bold text-white leading-tight">${atticRoom.temp.toFixed(1)}°</span>
+              </div>
+            </div>
+            <div class="col-span-5"></div>
+
+            <div class="col-span-7 house-shell border-t-2 border-white/25 p-1.5">
+              ${renderZoneGroup("upper", "min-h-[68px]", "No 2nd floor rooms")}
+            </div>
+            <div class="col-span-5 flex flex-col justify-end">
+              <svg viewBox="0 0 200 44" class="w-full h-auto block overflow-visible">
+                <line x1="0" y1="6" x2="206" y2="43" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round" />
+              </svg>
+            </div>
+
+            <div class="col-span-7 house-shell ground-line border-t-2 border-white/25 p-1.5">
+              ${renderZoneGroup("ground", "min-h-[72px]", "No 1st floor rooms")}
+            </div>
+            <div class="col-span-5 border-r-2 border-t-2 border-b-2 border-white/25 bg-white/[0.02] p-1.5">
+              ${renderZoneGroup("right", "min-h-[72px]", "No right wing rooms")}
+            </div>
+
+            <div class="col-span-7 border-x-2 border-b-2 border-white/20 rounded-b-xl bg-black/30 p-1.5">
+              ${renderZoneGroup("basement", "min-h-[60px]", "No basement rooms")}
+            </div>
+            <div class="col-span-5"></div>
+          </div>
+        `;
+      } else {
+        // 2222 / 111111111 / 000 & CLASSIC SILHOUETTES WITH DYNAMIC ROOM COUNTS PER SECTION
+        const leftCols = structureOpts.leftWing ? 3 : 0;
+        const rightCols = structureOpts.rightGarage ? 3 : 0;
+        const centerCols = 12 - leftCols - rightCols;
+
+        canvas.innerHTML = `
+          <div class="grid grid-cols-12 items-end">
+            <!-- ROOF ROW -->
+            ${leftCols ? `<div class="col-span-${leftCols}"></div>` : ""}
+            <div class="col-span-${centerCols} relative">
+              <svg viewBox="0 0 280 84" class="w-full h-auto block overflow-visible">
+                <polygon points="140,6 276,82 4,82" fill="${atticStyle.bg}" stroke="${atticStyle.border}" stroke-width="2" stroke-linejoin="round" />
+                <polyline points="-6,86 140,4 286,86" fill="none" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round" />
+                <rect x="202" y="16" width="18" height="30" rx="2" fill="#1c1c1c" stroke="rgba(255,255,255,0.32)" stroke-width="2" />
+              </svg>
+              <div class="absolute inset-x-0 bottom-1.5 flex flex-col items-center pointer-events-none">
+                <span class="text-[10px] font-medium text-[#cfcfcf]">${atticRoom.name}</span>
+                <span class="mono text-sm font-bold text-white leading-tight">${atticRoom.temp.toFixed(1)}°</span>
+              </div>
+            </div>
+            ${rightCols ? `<div class="col-span-${rightCols}"></div>` : ""}
+
+            <!-- 2ND FLOOR (2222) -->
+            ${structureOpts.upperFloor ? `
+              ${leftCols ? `<div class="col-span-${leftCols}"></div>` : ""}
+              <div class="col-span-${centerCols} house-shell border-t-2 border-white/25 p-1.5">
+                ${renderZoneGroup("upper", "min-h-[70px]", "No 2nd floor rooms")}
+              </div>
+              ${rightCols ? `<div class="col-span-${rightCols}"></div>` : ""}
+            ` : ""}
+
+            <!-- 1ST FLOOR (111111111: Left Wing + Core + Right Wing) -->
+            ${structureOpts.leftWing ? `
+              <div class="col-span-${leftCols} flex flex-col justify-end">
+                <svg viewBox="0 0 100 22" class="w-full h-auto block overflow-visible">
+                  <line x1="-4" y1="21" x2="100" y2="3" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round" />
+                </svg>
+                <div class="border-l-2 border-t-2 border-b-4 border-white/30 bg-white/[0.02] p-1.5">
+                  ${renderZoneGroup("left", "min-h-[72px]", "No left wing rooms")}
+                </div>
+              </div>
+            ` : ""}
+
+            <div class="col-span-${centerCols} house-shell border-t-2 border-white/25 p-1.5">
+              ${renderZoneGroup("ground", "min-h-[72px]", "No 1st floor rooms")}
+            </div>
+
+            ${structureOpts.rightGarage ? `
+              <div class="col-span-${rightCols} flex flex-col justify-end">
+                <svg viewBox="0 0 120 26" class="w-full h-auto block overflow-visible">
+                  <line x1="0" y1="3" x2="125" y2="25" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round" />
+                </svg>
+                <div class="border-r-2 border-t-2 border-b-4 border-white/30 bg-white/[0.02] p-1.5">
+                  ${renderZoneGroup("right", "min-h-[72px]", "No right wing rooms")}
+                </div>
+              </div>
+            ` : ""}
+
+            <!-- PARTIAL BASEMENT (000) -->
+            ${structureOpts.basement ? `
+              <div class="col-span-${leftCols + 1}"></div>
+              <div class="col-span-${Math.max(4, centerCols - 2)} border-x-2 border-b-2 border-white/20 rounded-b-xl bg-black/30 p-1.5">
+                ${renderZoneGroup("basement", "min-h-[60px]", "No basement rooms")}
+              </div>
+              <div class="col-span-${rightCols + 1}"></div>
+            ` : ""}
+          </div>
+        `;
+      }
+
+      // Bind inline remove buttons inside the cross-section
+      canvas.querySelectorAll(".remove-room-btn").forEach(btn => {
+        btn.addEventListener("click", e => {
+          e.stopPropagation();
+          removeRoomById(btn.dataset.removeId);
+        });
+      });
+
+      const avg = activeRooms.length ? sum / activeRooms.length : 0;
+      document.getElementById("avg-readout").textContent = `${avg.toFixed(1)} °C`;
+      document.getElementById("coldest-room").textContent = minRoom ? `${minRoom.name} (${minRoom.temp.toFixed(1)}°C)` : "--";
+      document.getElementById("warmest-room").textContent = maxRoom ? `${maxRoom.name} (${maxRoom.temp.toFixed(1)}°C)` : "--";
+    }
+
+    function renderSliders() {
+      const container = document.getElementById("room-sliders");
+      container.innerHTML = "";
+
+      getActiveRooms().forEach(r => {
+        const row = document.createElement("div");
+        row.className = "bg-[#141414] border border-white/[0.07] rounded-xl px-3 py-2 flex flex-col gap-1.5";
+        row.innerHTML = `
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-1.5 min-w-0 flex-1">
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.06] text-[#8e8e8e] shrink-0">${ZONE_LABELS[r.zone] || r.zone}</span>
+              <input type="text" value="${r.name.replace(/"/g, "&quot;")}" class="room-name-edit bg-transparent text-[#e5e5e5] font-medium focus:outline-none focus:border-b focus:border-sky-400 truncate w-full min-w-0" />
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="val-lbl mono font-semibold text-white">${r.temp.toFixed(1)} °C</span>
+              ${!r.locked ? `<button type="button" title="Remove room" class="del-btn w-5 h-5 rounded-md bg-white/[0.04] hover:bg-red-500/20 text-[#888] hover:text-red-300 border border-white/10 hover:border-red-400/40 flex items-center justify-center text-xs transition">×</button>` : ""}
+            </div>
+          </div>
+          <input type="range" min="10" max="30" step="0.2" value="${r.temp}" class="temp-slider w-full" />
+        `;
+
+        row.querySelector(".room-name-edit").addEventListener("input", e => {
+          r.name = e.target.value || "Room";
+          renderCrossSection();
+        });
+
+        const lbl = row.querySelector(".val-lbl");
+        row.querySelector(".temp-slider").addEventListener("input", e => {
+          r.temp = parseFloat(e.target.value);
+          lbl.textContent = `${r.temp.toFixed(1)} °C`;
+          renderCrossSection();
+        });
+
+        const delBtn = row.querySelector(".del-btn");
+        if (delBtn) {
+          delBtn.addEventListener("click", () => removeRoomById(r.id));
+        }
+
+        container.appendChild(row);
+      });
+    }
+
+    // Add Room Form Handlers
+    document.getElementById("add-room-btn").addEventListener("click", () => {
+      const zone = document.getElementById("new-room-zone").value;
+      const input = document.getElementById("new-room-name");
+      addRoom(zone, input.value);
+      input.value = "";
+    });
+
+    document.getElementById("new-room-name").addEventListener("keydown", e => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        document.getElementById("add-room-btn").click();
+      }
+    });
+
+    document.getElementById("toggle-edit-rooms").addEventListener("click", () => {
+      editRoomsMode = !editRoomsMode;
+      syncToggleButtons();
+      renderCrossSection();
+    });
+
+    document.getElementById("sim-outside").addEventListener("input", e => {
+      outsideTemp = parseFloat(e.target.value);
+      document.getElementById("sim-outside-val").textContent = `${outsideTemp.toFixed(1)} °C`;
+      renderCrossSection();
+    });
+
+    document.getElementById("preset-winter").addEventListener("click", () => {
+      outsideTemp = HOUSE_PRESETS[currentPresetKey].outside;
+      document.getElementById("sim-outside").value = outsideTemp;
+      document.getElementById("sim-outside-val").textContent = `${outsideTemp.toFixed(1)} °C`;
+      structureOpts = { ...HOUSE_PRESETS[currentPresetKey].options };
+      rooms = JSON.parse(JSON.stringify(HOUSE_PRESETS[currentPresetKey].rooms));
+      syncToggleButtons();
+      renderSliders();
+      renderCrossSection();
+    });
+
+    [
+      ["toggle-left-wing", "leftWing"],
+      ["toggle-right-garage", "rightGarage"],
+      ["toggle-upper-floor", "upperFloor"],
+      ["toggle-basement", "basement"]
+    ].forEach(([btnId, optKey]) => {
+      document.getElementById(btnId).addEventListener("click", () => {
+        if (currentPresetKey !== "extension" && currentPresetKey !== "classic") {
+          currentPresetKey = "extension";
+          rooms = JSON.parse(JSON.stringify(HOUSE_PRESETS.extension.rooms));
+        }
+        structureOpts[optKey] = !structureOpts[optKey];
+        syncToggleButtons();
+        renderSliders();
+        renderCrossSection();
+      });
+    });
+
+    document.querySelectorAll(".house-preset-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".house-preset-btn").forEach(b => {
+          b.classList.remove("bg-sky-500/20", "text-sky-300", "font-medium");
+          b.classList.add("text-[#9b9b9b]");
+        });
+        btn.classList.add("bg-sky-500/20", "text-sky-300", "font-medium");
+        btn.classList.remove("text-[#9b9b9b]");
+
+        currentPresetKey = btn.dataset.house;
+        structureOpts = { ...HOUSE_PRESETS[currentPresetKey].options };
+        rooms = JSON.parse(JSON.stringify(HOUSE_PRESETS[currentPresetKey].rooms));
+        syncToggleButtons();
+        renderSliders();
+        renderCrossSection();
+      });
+    });
+
+    syncToggleButtons();
+    renderSliders();
+    renderCrossSection();
+  </script>
+</body>
+</html>

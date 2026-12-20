@@ -1,0 +1,479 @@
+import { EDITOR_STYLES } from "./editor-styles.js";
+import {
+  DEFAULT_STRUCTURE,
+  DEFAULT_THRESHOLDS,
+  LAYOUT_PRESETS,
+  ZONE_DESCRIPTIONS,
+  ZONE_LABELS,
+  ZONE_ORDER,
+} from "./constants.js";
+import { deepClone, normalizeConfig } from "./utils.js";
+
+const GENERAL_SCHEMA = [
+  { name: "title", selector: { text: {} } },
+  { name: "outside_entity", selector: { entity: { domain: "sensor" } } },
+  { name: "temperature_unit", selector: { text: {} } },
+];
+
+const GENERAL_LABELS = {
+  title: "Card Title",
+  outside_entity: "Outside Temperature Sensor (optional)",
+  temperature_unit: "Temperature Unit Override (optional, e.g. °C)",
+};
+
+const THRESHOLD_SCHEMA = [
+  {
+    type: "grid",
+    name: "",
+    schema: [
+      { name: "cold", selector: { number: { min: -50, max: 60, step: 0.5, mode: "box", unit_of_measurement: "°" } } },
+      { name: "comfort", selector: { number: { min: -50, max: 60, step: 0.5, mode: "box", unit_of_measurement: "°" } } },
+      { name: "warm", selector: { number: { min: -50, max: 60, step: 0.5, mode: "box", unit_of_measurement: "°" } } },
+    ],
+  },
+];
+
+const THRESHOLD_LABELS = {
+  cold: "Cold below",
+  comfort: "Comfort up to",
+  warm: "Warm up to (above = hot)",
+};
+
+function cloneConfig(config) {
+  return normalizeConfig(deepClone(config || {}));
+}
+
+export class HouseTempCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = null;
+    this._hass = null;
+    this._initialized = false;
+    this._yamlDraft = "";
+    this._yamlError = "";
+  }
+
+  setConfig(config) {
+    this._config = cloneConfig(config);
+    if (!this._initialized) {
+      this._build();
+      this._initialized = true;
+    }
+    this._sync();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._initialized) return;
+    const generalForm = this.shadowRoot.getElementById("general-form");
+    if (generalForm) generalForm.hass = hass;
+    const thresholdForm = this.shadowRoot.getElementById("threshold-form");
+    if (thresholdForm) thresholdForm.hass = hass;
+  }
+
+  _emitConfig() {
+    // Keep config normalized and stable.
+    this._config = cloneConfig(this._config);
+    this.dispatchEvent(
+      new CustomEvent("config-changed", {
+        bubbles: true,
+        composed: true,
+        detail: { config: this._config },
+      })
+    );
+  }
+
+  _update(patch) {
+    this._config = cloneConfig({ ...this._config, ...patch });
+    this._sync();
+    this._emitConfig();
+  }
+
+  _updateStructure(key, value) {
+    this._config = cloneConfig({
+      ...this._config,
+      structure: { ...this._config.structure, [key]: value },
+    });
+    this._sync();
+    this._emitConfig();
+  }
+
+  _updateThresholds(value) {
+    this._config = cloneConfig({
+      ...this._config,
+      thresholds: { ...this._config.thresholds, ...value },
+    });
+    this._sync();
+    this._emitConfig();
+  }
+
+  _setRoom(zone, index, patch) {
+    const rooms = deepClone(this._config.rooms);
+    if (!rooms[zone]) rooms[zone] = [];
+    if (!rooms[zone][index]) return;
+    rooms[zone][index] = { ...rooms[zone][index], ...patch };
+    this._config = cloneConfig({ ...this._config, rooms });
+    // Avoid full re-render on every keystroke to preserve focus; emit only.
+    this._emitConfig();
+    this._refreshYamlPreview();
+  }
+
+  _addRoom(zone) {
+    const rooms = deepClone(this._config.rooms);
+    if (!rooms[zone]) rooms[zone] = [];
+    rooms[zone].push({ name: `New ${ZONE_LABELS[zone] || "Room"}`, entity: "" });
+    this._config = cloneConfig({ ...this._config, rooms });
+    // Ensure structure is on when adding to a wing/floor that was disabled.
+    const structure = { ...this._config.structure };
+    if (zone === "upper") structure.upper_floor = true;
+    if (zone === "basement") structure.basement = true;
+    if (zone === "left") structure.left_wing = true;
+    if (zone === "right") structure.right_wing = true;
+    this._config.structure = structure;
+    this._config = cloneConfig(this._config);
+    this._sync();
+    this._emitConfig();
+  }
+
+  _removeRoom(zone, index) {
+    const rooms = deepClone(this._config.rooms);
+    if (!rooms[zone]) return;
+    rooms[zone].splice(index, 1);
+    this._config = cloneConfig({ ...this._config, rooms });
+    this._sync();
+    this._emitConfig();
+  }
+
+  _applyPreset(presetKey) {
+    const preset = LAYOUT_PRESETS[presetKey];
+    if (!preset) return;
+    const next = cloneConfig({
+      ...this._config,
+      layout: presetKey,
+      structure: { ...preset.structure },
+      rooms: deepClone(preset.rooms),
+      subtitle: "",
+    });
+    this._config = next;
+    this._sync();
+    this._emitConfig();
+  }
+
+  _build() {
+    this.shadowRoot.innerHTML = `
+      <style>${EDITOR_STYLES}</style>
+      <div class="editor-root">
+
+        <div class="section">
+          <div class="section-header">
+            <h3 class="section-title">General</h3>
+          </div>
+          <ha-form id="general-form"></ha-form>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="section">
+          <div class="section-header">
+            <h3 class="section-title">Structure</h3>
+          </div>
+          <p class="section-hint">Choose which floors and side wings are visible. Rooms inside hidden sections are kept in config but not shown.</p>
+          <div class="preset-row">
+            <div class="field">
+              <label for="layout-preset">Layout Preset</label>
+              <select id="layout-preset">
+                <option value="extension">2222 / 111111111 / 000 (Extension)</option>
+                <option value="split">Split-Level</option>
+                <option value="classic">Classic Box</option>
+              </select>
+            </div>
+            <button type="button" class="btn btn-primary" id="apply-preset-btn">Apply Preset</button>
+          </div>
+          <div class="toggle-grid" id="structure-toggles">
+            <label class="toggle-pill"><input type="checkbox" id="toggle-upper_floor" />2nd Floor</label>
+            <label class="toggle-pill"><input type="checkbox" id="toggle-basement" />Basement</label>
+            <label class="toggle-pill"><input type="checkbox" id="toggle-left_wing" />Left Wing</label>
+            <label class="toggle-pill"><input type="checkbox" id="toggle-right_wing" />Right Wing / Garage</label>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="section">
+          <div class="section-header">
+            <h3 class="section-title">Temperature Thresholds</h3>
+          </div>
+          <p class="section-hint">Colors: blue below Cold, green up to Comfort, amber up to Warm, red above Warm.</p>
+          <ha-form id="threshold-form"></ha-form>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="section">
+          <div class="section-header">
+            <h3 class="section-title">Rooms &amp; Sensors</h3>
+          </div>
+          <p class="section-hint">Assign one temperature sensor entity per room. Click a room on the card to open more-info.</p>
+          <div id="rooms-editor" class="section" style="gap:10px;"></div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="section">
+          <div class="yaml-header">
+            <div>
+              <h3 class="section-title">YAML/JSON Config (Advanced / Fallback)</h3>
+              <div class="yaml-hint">Paste or edit the raw config JSON, then click Apply. Use this as a fallback when visual controls are not enough.</div>
+            </div>
+            <div class="yaml-actions">
+              <button type="button" class="btn btn-small" id="refresh-yaml-btn">Refresh</button>
+              <button type="button" class="btn btn-small btn-primary" id="apply-yaml-btn">Apply</button>
+            </div>
+          </div>
+          <textarea id="yaml-textarea" spellcheck="false"></textarea>
+          <div id="yaml-error" class="yaml-error"></div>
+        </div>
+      </div>
+    `;
+
+    // General form
+    const generalForm = this.shadowRoot.getElementById("general-form");
+    generalForm.schema = GENERAL_SCHEMA;
+    generalForm.computeLabel = (s) => GENERAL_LABELS[s.name] || s.name;
+    generalForm.hass = this._hass;
+    generalForm.addEventListener("value-changed", (e) => {
+      e.stopPropagation();
+      const v = e.detail.value || {};
+      this._config = cloneConfig({ ...this._config, ...v });
+      this._emitConfig();
+      this._refreshYamlPreview();
+    });
+
+    // Threshold form
+    const thresholdForm = this.shadowRoot.getElementById("threshold-form");
+    thresholdForm.schema = THRESHOLD_SCHEMA;
+    thresholdForm.computeLabel = (s) => THRESHOLD_LABELS[s.name] || s.name;
+    thresholdForm.hass = this._hass;
+    thresholdForm.addEventListener("value-changed", (e) => {
+      e.stopPropagation();
+      const v = e.detail.value || {};
+      this._updateThresholds(v);
+    });
+
+    // Preset
+    this.shadowRoot.getElementById("apply-preset-btn").addEventListener("click", () => {
+      const sel = this.shadowRoot.getElementById("layout-preset");
+      this._applyPreset(sel.value);
+    });
+
+    // Structure toggles
+    [
+      ["toggle-upper_floor", "upper_floor"],
+      ["toggle-basement", "basement"],
+      ["toggle-left_wing", "left_wing"],
+      ["toggle-right_wing", "right_wing"],
+    ].forEach(([id, key]) => {
+      this.shadowRoot.getElementById(id).addEventListener("change", (e) => {
+        this._updateStructure(key, !!e.target.checked);
+      });
+    });
+
+    // YAML/JSON fallback
+    this.shadowRoot.getElementById("refresh-yaml-btn").addEventListener("click", () => {
+      this._refreshYamlPreview(true);
+    });
+    this.shadowRoot.getElementById("apply-yaml-btn").addEventListener("click", () => {
+      this._applyYamlDraft();
+    });
+  }
+
+  _sync() {
+    if (!this._config || !this._initialized) return;
+
+    const generalForm = this.shadowRoot.getElementById("general-form");
+    if (generalForm) {
+      generalForm.hass = this._hass;
+      generalForm.data = {
+        title: this._config.title || "",
+        outside_entity: this._config.outside_entity || "",
+        temperature_unit: this._config.temperature_unit || "",
+      };
+    }
+
+    const thresholdForm = this.shadowRoot.getElementById("threshold-form");
+    if (thresholdForm) {
+      thresholdForm.hass = this._hass;
+      thresholdForm.data = { ...this._config.thresholds };
+    }
+
+    // Layout preset
+    const presetSel = this.shadowRoot.getElementById("layout-preset");
+    if (presetSel) presetSel.value = LAYOUT_PRESETS[this._config.layout] ? this._config.layout : "extension";
+
+    // Structure toggles
+    this._setToggle("toggle-upper_floor", this._config.structure.upper_floor);
+    this._setToggle("toggle-basement", this._config.structure.basement);
+    this._setToggle("toggle-left_wing", this._config.structure.left_wing);
+    this._setToggle("toggle-right_wing", this._config.structure.right_wing);
+
+    this._renderRoomsEditor();
+    this._refreshYamlPreview();
+  }
+
+  _setToggle(id, value) {
+    const el = this.shadowRoot.getElementById(id);
+    if (!el) return;
+    el.checked = !!value;
+    const pill = el.closest(".toggle-pill");
+    if (pill) pill.classList.toggle("is-off", !value);
+  }
+
+  _isZoneEnabled(zone) {
+    if (zone === "attic" || zone === "ground") return true;
+    if (zone === "upper") return !!this._config.structure.upper_floor;
+    if (zone === "basement") return !!this._config.structure.basement;
+    if (zone === "left") return !!this._config.structure.left_wing;
+    if (zone === "right") return !!this._config.structure.right_wing;
+    return true;
+  }
+
+  _renderRoomsEditor() {
+    const container = this.shadowRoot.getElementById("rooms-editor");
+    if (!container) return;
+
+    container.innerHTML = ZONE_ORDER.map((zone) => this._renderZoneBlock(zone)).join("");
+
+    // Wire events
+    container.querySelectorAll("[data-add-zone]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._addRoom(btn.getAttribute("data-add-zone"));
+      });
+    });
+
+    container.querySelectorAll("[data-remove-zone]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const zone = btn.getAttribute("data-remove-zone");
+        const index = Number(btn.getAttribute("data-remove-index"));
+        this._removeRoom(zone, index);
+      });
+    });
+
+    container.querySelectorAll("[data-room-zone]").forEach((input) => {
+      input.addEventListener("input", (e) => {
+        const zone = input.getAttribute("data-room-zone");
+        const index = Number(input.getAttribute("data-room-index"));
+        const field = input.getAttribute("data-room-field");
+        this._setRoom(zone, index, { [field]: e.target.value });
+      });
+    });
+  }
+
+  _renderZoneBlock(zone) {
+    const rooms = this._config.rooms[zone] || [];
+    const enabled = this._isZoneEnabled(zone);
+    const label = ZONE_LABELS[zone] || zone;
+    const desc = ZONE_DESCRIPTIONS[zone] || "";
+    const disabledNote = !enabled
+      ? `<div class="zone-disabled-note">This section is currently hidden by Structure toggles (rooms are kept).</div>`
+      : "";
+
+    const rows = rooms.length
+      ? `<div class="room-list">
+          ${rooms.map((room, index) => this._renderRoomRow(zone, room, index)).join("")}
+        </div>`
+      : `<div class="empty-rooms">No rooms configured for this section.</div>`;
+
+    return `
+      <div class="zone-block" data-zone-block="${zone}">
+        <div class="zone-block-header">
+          <div class="zone-block-title">
+            <span class="zone-name">${label}</span>
+            <span class="zone-count">${rooms.length} room${rooms.length === 1 ? "" : "s"}</span>
+          </div>
+          <button type="button" class="btn btn-small btn-primary" data-add-zone="${zone}">+ Add Room</button>
+        </div>
+        <div class="section-hint" style="margin:0;">${desc}</div>
+        ${disabledNote}
+        ${rows}
+      </div>
+    `;
+  }
+
+  _renderRoomRow(zone, room, index) {
+    const name = (room?.name ?? "").replace(/"/g, "&quot;");
+    const entity = (room?.entity ?? "").replace(/"/g, "&quot;");
+    return `
+      <div class="room-row">
+        <div class="field">
+          <label>Room name</label>
+          <input
+            type="text"
+            value="${name}"
+            placeholder="e.g. Living Room"
+            data-room-zone="${zone}"
+            data-room-index="${index}"
+            data-room-field="name"
+          />
+        </div>
+        <div class="field">
+          <label>Temperature entity</label>
+          <input
+            type="text"
+            value="${entity}"
+            placeholder="sensor.living_room_temperature"
+            data-room-zone="${zone}"
+            data-room-index="${index}"
+            data-room-field="entity"
+          />
+        </div>
+        <div class="room-row-actions">
+          <button
+            type="button"
+            class="btn btn-danger btn-icon"
+            title="Remove room"
+            data-remove-zone="${zone}"
+            data-remove-index="${index}"
+          >×</button>
+        </div>
+      </div>
+    `;
+  }
+
+  _refreshYamlPreview(force = false) {
+    const ta = this.shadowRoot.getElementById("yaml-textarea");
+    if (!ta) return;
+    // Don't overwrite while user is actively typing in the textarea unless forced.
+    const active = this.shadowRoot.activeElement === ta;
+    if (active && !force) return;
+    this._yamlDraft = JSON.stringify(this._config, null, 2);
+    ta.value = this._yamlDraft;
+    this._setYamlError("");
+  }
+
+  _setYamlError(msg) {
+    this._yamlError = msg || "";
+    const el = this.shadowRoot.getElementById("yaml-error");
+    if (el) el.textContent = this._yamlError;
+  }
+
+  _applyYamlDraft() {
+    const ta = this.shadowRoot.getElementById("yaml-textarea");
+    if (!ta) return;
+    const raw = ta.value;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("Config must be a JSON object.");
+      }
+      this._config = cloneConfig(parsed);
+      this._yamlDraft = JSON.stringify(this._config, null, 2);
+      ta.value = this._yamlDraft;
+      this._setYamlError("");
+      this._sync();
+      this._emitConfig();
+    } catch (err) {
+      this._setYamlError(`Could not apply JSON: ${err.message || err}`);
+    }
+  }
+}
