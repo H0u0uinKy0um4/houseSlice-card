@@ -127,9 +127,9 @@ export class HouseTempCardEditor extends HTMLElement {
     // Ensure structure is on when adding to a wing/floor that was disabled.
     const structure = { ...this._config.structure };
     if (zone === "upper") structure.upper_floor = true;
-    if (zone === "basement") structure.basement = true;
-    if (zone === "left") structure.left_wing = true;
-    if (zone === "right") structure.right_wing = true;
+    if (zone === "basement" || zone === "basement_left" || zone === "basement_right" || zone === "basement_middle") structure.basement = true;
+    if (zone === "left" || zone === "basement_left") structure.left_wing = true;
+    if (zone === "right" || zone === "basement_right") structure.right_wing = true;
     this._config.structure = structure;
     this._config = cloneConfig(this._config);
     this._sync();
@@ -195,6 +195,18 @@ export class HouseTempCardEditor extends HTMLElement {
             <label class="toggle-pill"><input type="checkbox" id="toggle-basement" />Basement</label>
             <label class="toggle-pill"><input type="checkbox" id="toggle-left_wing" />Left Wing</label>
             <label class="toggle-pill"><input type="checkbox" id="toggle-right_wing" />Right Wing / Garage</label>
+          </div>
+          <div class="row" style="margin-top:4px;">
+            <div class="field" style="max-width:320px;">
+              <label for="basement-align">Basement Position (simple mode)</label>
+              <select id="basement-align">
+                <option value="middle">Under Middle (Main Core)</option>
+                <option value="left">Under Left Wing</option>
+                <option value="right">Under Right Wing</option>
+                <option value="full">Full Width</option>
+              </select>
+            </div>
+            <div class="section-hint" style="margin:0; max-width:420px;">Position applies when you only use the middle basement room list. For mixed placement, add rooms to the specific Basement (Left/Middle/Right) sections below.</div>
           </div>
         </div>
 
@@ -279,6 +291,10 @@ export class HouseTempCardEditor extends HTMLElement {
       });
     });
 
+    this.shadowRoot.getElementById("basement-align").addEventListener("change", (e) => {
+      this._updateStructure("basement_align", e.target.value);
+    });
+
     // YAML/JSON fallback
     this.shadowRoot.getElementById("refresh-yaml-btn").addEventListener("click", () => {
       this._refreshYamlPreview(true);
@@ -316,6 +332,9 @@ export class HouseTempCardEditor extends HTMLElement {
     this._setToggle("toggle-basement", this._config.structure.basement);
     this._setToggle("toggle-left_wing", this._config.structure.left_wing);
     this._setToggle("toggle-right_wing", this._config.structure.right_wing);
+
+    const alignSel = this.shadowRoot.getElementById("basement-align");
+    if (alignSel) alignSel.value = this._config.structure.basement_align || "middle";
 
     this._renderRoomsEditor();
     this._refreshYamlPreview();

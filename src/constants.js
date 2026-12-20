@@ -3,13 +3,15 @@ export const CARD_VERSION = "1.0.0";
 export const CARD_TAG = "house-temp-card";
 export const EDITOR_TAG = "house-temp-card-editor";
 
-export const ZONE_ORDER = ["attic", "upper", "left", "ground", "right", "basement"];
+export const ZONE_ORDER = ["attic", "upper", "left", "ground", "right", "basement_left", "basement", "basement_right"];
 
 export const ZONE_LABELS = {
   attic: "Roof / Attic",
   upper: "2nd Floor",
   ground: "1st Floor",
-  basement: "Basement",
+  basement: "Basement (Middle)",
+  basement_left: "Basement (Left Wing)",
+  basement_right: "Basement (Right Wing)",
   left: "Left Wing",
   right: "Right Wing",
 };
@@ -18,7 +20,9 @@ export const ZONE_DESCRIPTIONS = {
   attic: "Top space under the roof",
   upper: "Upper/main sleeping floor",
   ground: "Main ground floor",
-  basement: "Lower/basement level",
+  basement: "Basement section under the middle/main core",
+  basement_left: "Basement section under the left wing",
+  basement_right: "Basement section under the right wing",
   left: "Left side extension",
   right: "Right side wing / garage",
 };
@@ -34,6 +38,7 @@ export const DEFAULT_STRUCTURE = {
   right_wing: true,
   upper_floor: true,
   basement: true,
+  basement_align: "middle",
 };
 
 export const DEFAULT_ROOMS = {
@@ -51,6 +56,8 @@ export const DEFAULT_ROOMS = {
     { name: "Cellar", entity: "" },
     { name: "Boiler Room", entity: "" },
   ],
+  basement_left: [],
+  basement_right: [],
   left: [{ name: "Side Expansion", entity: "" }],
   right: [{ name: "Side Garage", entity: "" }],
 };
@@ -75,6 +82,8 @@ export const LAYOUT_PRESETS = {
         { name: "Cellar", entity: "" },
         { name: "Boiler Room", entity: "" },
       ],
+      basement_left: [],
+      basement_right: [],
       left: [{ name: "Side Expansion", entity: "" }],
       right: [{ name: "Side Garage", entity: "" }],
     },
@@ -98,6 +107,8 @@ export const LAYOUT_PRESETS = {
         { name: "Wine Cellar", entity: "" },
         { name: "Utility Room", entity: "" },
       ],
+      basement_left: [],
+      basement_right: [],
       left: [],
       right: [
         { name: "Guest Wing", entity: "" },
@@ -127,6 +138,8 @@ export const LAYOUT_PRESETS = {
         { name: "Boiler Room", entity: "" },
         { name: "Garage", entity: "" },
       ],
+      basement_left: [],
+      basement_right: [],
       left: [],
       right: [],
     },

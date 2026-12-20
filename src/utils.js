@@ -39,13 +39,17 @@ export function normalizeThresholds(input) {
   return { ...DEFAULT_THRESHOLDS };
 }
 
+const VALID_BASEMENT_ALIGNS = new Set(["left", "middle", "right", "full"]);
+
 export function normalizeStructure(input) {
   const s = input && typeof input === "object" ? input : {};
+  const alignRaw = typeof s.basement_align === "string" ? s.basement_align.toLowerCase() : "middle";
   return {
     left_wing: typeof s.left_wing === "boolean" ? s.left_wing : DEFAULT_STRUCTURE.left_wing,
     right_wing: typeof s.right_wing === "boolean" ? s.right_wing : DEFAULT_STRUCTURE.right_wing,
     upper_floor: typeof s.upper_floor === "boolean" ? s.upper_floor : DEFAULT_STRUCTURE.upper_floor,
     basement: typeof s.basement === "boolean" ? s.basement : DEFAULT_STRUCTURE.basement,
+    basement_align: VALID_BASEMENT_ALIGNS.has(alignRaw) ? alignRaw : "middle",
   };
 }
 
@@ -61,11 +65,16 @@ function normalizeRoom(room, index) {
 export function normalizeRooms(input) {
   const src = input && typeof input === "object" ? input : {};
   const out = {};
+  // Accept basement_middle as alias for basement (middle).
+  const aliasMap = { basement_middle: "basement" };
+
   for (const zone of ZONE_ORDER) {
-    const list = Array.isArray(src[zone]) ? src[zone] : DEFAULT_ROOMS[zone];
+    const raw = src[zone] ?? (zone === "basement" ? src.basement_middle : undefined);
+    const fallback = DEFAULT_ROOMS[zone];
+    const list = Array.isArray(raw) ? raw : fallback;
     out[zone] = (Array.isArray(list) ? list : []).map((r, i) => normalizeRoom(r, i));
   }
-  // Preserve any unknown zones? No, stick to known zones for safety.
+  // Preserve unknown zones? No.
   return out;
 }
 
@@ -87,7 +96,9 @@ export function normalizeConfig(config) {
 export function isZoneEnabled(zone, structure) {
   if (zone === "attic" || zone === "ground") return true;
   if (zone === "upper") return !!structure.upper_floor;
-  if (zone === "basement") return !!structure.basement;
+  if (zone === "basement" || zone === "basement_left" || zone === "basement_right" || zone === "basement_middle") {
+    return !!structure.basement;
+  }
   if (zone === "left") return !!structure.left_wing;
   if (zone === "right") return !!structure.right_wing;
   return true;
@@ -111,6 +122,31 @@ export function sumRoomSizes(rooms) {
     return sum + (Number.isFinite(s) && s > 0 ? s : 1);
   }, 0);
   return Math.max(1, total);
+}
+
+/**
+ * Returns effective basement room lists per slot (left/middle/right).
+ * Supports flexible per-zone rooms and the simple basement_align fallback.
+ */
+export function getBasementSlots(config) {
+  const rooms = config?.rooms || {};
+  const left = Array.isArray(rooms.basement_left) ? rooms.basement_left : [];
+  const middle = Array.isArray(rooms.basement) ? rooms.basement : []; // legacy/middle
+  const right = Array.isArray(rooms.basement_right) ? rooms.basement_right : [];
+
+  const hasExplicit = left.length > 0 || right.length > 0;
+  const align = config?.structure?.basement_align || "middle";
+
+  // If user placed rooms in specific slots, use them as-is.
+  if (hasExplicit) {
+    return { left, middle, right };
+  }
+
+  // Legacy/simple align mode: only middle rooms exist.
+  if (align === "left") return { left: middle, middle: [], right: [] };
+  if (align === "right") return { left: [], middle: [], right: middle };
+  if (align === "full") return { left: [], middle, right: [], full: true };
+  return { left: [], middle, right: [] };
 }
 
 export function formatTemp(value, unit) {

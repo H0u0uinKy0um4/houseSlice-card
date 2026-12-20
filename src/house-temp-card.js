@@ -5,6 +5,7 @@ import {
   formatTemp,
   getEntityDisplay,
   getThermalStyle,
+  getBasementSlots,
   isZoneEnabled,
   normalizeConfig,
   sumRoomSizes,
@@ -232,11 +233,16 @@ export class HouseTempCard extends HTMLElement {
     const showBasement = this._config.structure.basement;
     const showRight = this._config.structure.right_wing;
 
+    const basementSlots = getBasementSlots(this._config);
+    const basementMiddleUnits = showBasement ? sumRoomSizes(basementSlots.middle) : 0;
+    const basementRightUnits = showBasement && showRight ? sumRoomSizes(basementSlots.right) : 0;
+    // In split layout, basement_left maps to main column.
+    const basementLeftUnits = showBasement ? sumRoomSizes(basementSlots.left) : 0;
+    const basementMainUnits = Math.max(basementMiddleUnits, basementLeftUnits);
     const upperUnits = showUpper ? sumRoomSizes(this._config.rooms.upper) : 0;
     const groundUnits = sumRoomSizes(this._config.rooms.ground);
-    const basementUnits = showBasement ? sumRoomSizes(this._config.rooms.basement) : 0;
-    const mainUnits = Math.max(upperUnits, groundUnits, basementUnits, 1);
-    const rightUnits = showRight ? sumRoomSizes(this._config.rooms.right) : 1;
+    const mainUnits = Math.max(upperUnits, groundUnits, basementMainUnits, 1);
+    const rightUnits = showRight ? Math.max(sumRoomSizes(this._config.rooms.right), basementRightUnits, 1) : 1;
 
     const cols = [`minmax(min-content, ${mainUnits}fr)`];
     if (showRight) cols.push(`minmax(min-content, ${rightUnits}fr)`);
@@ -282,14 +288,35 @@ export class HouseTempCard extends HTMLElement {
             </div>
           ` : `<div style="grid-column:2;"></div>`}
 
-          ${showBasement ? `
-            <div class="basement-wrap" style="grid-column:1;">
-              <div class="basement-shell">
-                ${this._renderZoneGroup("basement", 60, "No basement rooms")}
-              </div>
-            </div>
-            <div style="grid-column:2;"></div>
-          ` : ""}
+          ${showBasement ? (() => {
+            if (basementSlots.full) {
+              const endCol = showRight ? 3 : 2;
+              return `
+                <div class="basement-wrap" style="grid-column:1 / ${endCol};">
+                  <div class="basement-shell">
+                    ${this._renderZoneGroup("basement", 60, "No basement rooms")}
+                  </div>
+                </div>
+              `;
+            }
+            const mainRooms = (basementSlots.middle && basementSlots.middle.length > 0) ? basementSlots.middle : (basementSlots.left || []);
+            const mainZone = (basementSlots.middle && basementSlots.middle.length > 0) ? "basement" : "basement_left";
+            const mainSlot = (mainRooms && mainRooms.length > 0)
+              ? `<div class="basement-wrap" style="grid-column:1;">
+                  <div class="basement-shell">
+                    ${this._renderZoneGroup(mainZone, 60, "No basement rooms")}
+                  </div>
+                </div>`
+              : `<div class="basement-empty" style="grid-column:1;"></div>`;
+            const rightSlot = (showRight && basementSlots.right && basementSlots.right.length > 0)
+              ? `<div class="basement-wrap" style="grid-column:2;">
+                  <div class="basement-shell">
+                    ${this._renderZoneGroup("basement_right", 60, "No basement rooms")}
+                  </div>
+                </div>`
+              : `<div class="basement-empty" style="grid-column:2;"></div>`;
+            return mainSlot + rightSlot;
+          })() : ""}
         </div>
       </div>
     `;
@@ -305,15 +332,28 @@ export class HouseTempCard extends HTMLElement {
 
     const showUpper = this._config.structure.upper_floor;
     const showBasement = this._config.structure.basement;
-    const showLeft = this._config.structure.left_wing;
-    const showRight = this._config.structure.right_wing;
+    const showLeftWing = this._config.structure.left_wing;
+    const showRightWing = this._config.structure.right_wing;
 
-    const leftUnits = showLeft ? sumRoomSizes(this._config.rooms.left) : 0;
-    const rightUnits = showRight ? sumRoomSizes(this._config.rooms.right) : 0;
+    const basementSlots = getBasementSlots(this._config);
+    const hasBasementLeft = showBasement && basementSlots.left.length > 0;
+    const hasBasementRight = showBasement && basementSlots.right.length > 0;
+    const hasBasementMiddle = showBasement && (basementSlots.middle.length > 0 || !!basementSlots.full);
+    const basementFull = showBasement && !!basementSlots.full;
+
+    // Column exists if wing is enabled OR basement rooms are placed there.
+    const showLeft = showLeftWing || hasBasementLeft;
+    const showRight = showRightWing || hasBasementRight;
+
+    const basementLeftUnits = hasBasementLeft ? sumRoomSizes(basementSlots.left) : 0;
+    const basementMiddleUnits = hasBasementMiddle ? sumRoomSizes(basementSlots.middle.length ? basementSlots.middle : [{size:1}]) : 0;
+    const basementRightUnits = hasBasementRight ? sumRoomSizes(basementSlots.right) : 0;
+
+    const leftUnits = showLeft ? Math.max(showLeftWing ? sumRoomSizes(this._config.rooms.left) : 0, basementLeftUnits, 1) : 0;
+    const rightUnits = showRight ? Math.max(showRightWing ? sumRoomSizes(this._config.rooms.right) : 0, basementRightUnits, 1) : 0;
     const upperUnits = showUpper ? sumRoomSizes(this._config.rooms.upper) : 0;
     const groundUnits = sumRoomSizes(this._config.rooms.ground);
-    const basementUnits = showBasement ? sumRoomSizes(this._config.rooms.basement) : 0;
-    const centerUnits = Math.max(upperUnits, groundUnits, basementUnits, 1);
+    const centerUnits = Math.max(upperUnits, groundUnits, basementMiddleUnits, 1);
 
     // Build 3-track grid: [left] [center] [right]
     const cols = [];
@@ -363,7 +403,7 @@ export class HouseTempCard extends HTMLElement {
           ` : ""}
 
           <!-- 1st floor -->
-          ${showLeft ? `
+          ${showLeft ? (showLeftWing ? `
             <div class="wing-col-left" style="grid-column:${leftCol};">
               <svg viewBox="0 0 100 22" class="wing-roof-svg" preserveAspectRatio="none" aria-hidden="true">
                 <line x1="-4" y1="21" x2="100" y2="3" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></line>
@@ -372,13 +412,13 @@ export class HouseTempCard extends HTMLElement {
                 ${this._renderZoneGroup("left", 72, "No left wing rooms")}
               </div>
             </div>
-          ` : ""}
+          ` : `<div style="grid-column:${leftCol};"></div>`) : ""}
 
           <div class="house-shell ground-line border-top" style="grid-column:${centerCol};">
             ${this._renderZoneGroup("ground", 72, "No 1st floor rooms")}
           </div>
 
-          ${showRight ? `
+          ${showRight ? (showRightWing ? `
             <div class="wing-col-right" style="grid-column:${rightCol};">
               <svg viewBox="0 0 120 26" class="wing-roof-svg" preserveAspectRatio="none" aria-hidden="true">
                 <line x1="0" y1="3" x2="125" y2="25" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></line>
@@ -387,18 +427,40 @@ export class HouseTempCard extends HTMLElement {
                 ${this._renderZoneGroup("right", 72, "No right wing rooms")}
               </div>
             </div>
-          ` : ""}
+          ` : `<div style="grid-column:${rightCol};"></div>`) : ""}
 
-          <!-- Basement (centered under midsection) -->
-          ${showBasement ? `
-            ${showLeft ? `<div style="grid-column:${leftCol};"></div>` : ""}
-            <div class="basement-wrap" style="grid-column:${centerCol};">
-              <div class="basement-shell">
-                ${this._renderZoneGroup("basement", 60, "No basement rooms")}
-              </div>
-            </div>
-            ${showRight ? `<div style="grid-column:${rightCol};"></div>` : ""}
-          ` : ""}
+          <!-- Basement row (aligned to same column tracks) -->
+          ${showBasement ? (() => {
+            if (basementFull) {
+              const startCol = showLeft ? leftCol : centerCol;
+              const endCol = showRight ? rightCol : centerCol;
+              return `
+                <div class="basement-wrap" style="grid-column:${startCol} / ${endCol + 1};">
+                  <div class="basement-shell">
+                    ${this._renderZoneGroup("basement", 60, "No basement rooms")}
+                  </div>
+                </div>
+              `;
+            }
+            const slot = (zoneKey, rooms, colNum, show) => {
+              if (!show) return "";
+              if (!rooms || rooms.length === 0) {
+                return `<div class="basement-empty" style="grid-column:${colNum};"></div>`;
+              }
+              return `
+                <div class="basement-wrap" style="grid-column:${colNum};">
+                  <div class="basement-shell">
+                    ${this._renderZoneGroup(zoneKey, 60, "No basement rooms")}
+                  </div>
+                </div>
+              `;
+            };
+            return `
+              ${slot("basement_left", basementSlots.left, leftCol, showLeft)}
+              ${slot("basement", basementSlots.middle, centerCol, true)}
+              ${slot("basement_right", basementSlots.right, rightCol, showRight)}
+            `;
+          })() : ""}
         </div>
       </div>
     `;
@@ -658,9 +720,14 @@ export class HouseTempCard extends HTMLElement {
         min-width: 0;
       }
       .basement-wrap {
-        padding: 0 8%;
+        padding: 0;
         min-width: 0;
         box-sizing: border-box;
+      }
+      .basement-empty {
+        min-height: 0;
+        background: transparent;
+        border: none;
       }
 
       .wing-col-left, .wing-col-right {

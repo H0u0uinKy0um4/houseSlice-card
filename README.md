@@ -91,10 +91,11 @@ rooms:
 | `structure.basement` | boolean | `true` | Show basement |
 | `structure.left_wing` | boolean | `true` | Show left wing |
 | `structure.right_wing` | boolean | `true` | Show right wing / garage |
+| `structure.basement_align` | string | `middle` | Simple basement placement when only `rooms.basement` is used: `left`, `middle`, `right`, or `full` |
 | `thresholds.cold` | number | `18` | Below this is cold (blue) |
 | `thresholds.comfort` | number | `22.5` | Up to this is comfort (green) |
 | `thresholds.warm` | number | `25` | Up to this is warm (amber); above is hot (red) |
-| `rooms` | object | preset rooms | Room lists per zone (`attic`, `upper`, `ground`, `basement`, `left`, `right`) |
+| `rooms` | object | preset rooms | Room lists per zone (`attic`, `upper`, `ground`, `left`, `right`, `basement_left`, `basement`, `basement_right`) |
 
 ### Room object
 
@@ -112,6 +113,11 @@ Source files are in `src/`. The committed `house-temp-card.js` is the bundled ou
 npm run build
 npm test
 ```
+
+## Basement placement
+
+- **Simple:** set `structure.basement_align` to `left`, `middle`, `right`, or `full` (uses `rooms.basement`).
+- **Flexible:** add rooms to `rooms.basement_left`, `rooms.basement`, and/or `rooms.basement_right` to place basement sections under the matching columns (they align to the same column tracks as the floor above).
 
 ## Notes
 
