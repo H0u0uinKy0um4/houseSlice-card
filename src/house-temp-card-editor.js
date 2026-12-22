@@ -52,6 +52,7 @@ export class HouseTempCardEditor extends HTMLElement {
     this._initialized = false;
     this._yamlDraft = "";
     this._yamlError = "";
+    this._collapsedZones = new Set();
   }
 
   setConfig(config) {
@@ -70,6 +71,9 @@ export class HouseTempCardEditor extends HTMLElement {
     if (generalForm) generalForm.hass = hass;
     const thresholdForm = this.shadowRoot.getElementById("threshold-form");
     if (thresholdForm) thresholdForm.hass = hass;
+    this.shadowRoot.querySelectorAll("ha-selector").forEach((el) => {
+      el.hass = hass;
+    });
   }
 
   _emitConfig() {
@@ -122,7 +126,8 @@ export class HouseTempCardEditor extends HTMLElement {
   _addRoom(zone) {
     const rooms = deepClone(this._config.rooms);
     if (!rooms[zone]) rooms[zone] = [];
-    rooms[zone].push({ name: `New ${ZONE_LABELS[zone] || "Room"}`, entity: "" });
+    rooms[zone].push({ name: `New ${ZONE_LABELS[zone] || "Room"}`, entity: "", size: 1 });
+    this._collapsedZones.delete(zone);
     this._config = cloneConfig({ ...this._config, rooms });
     // Ensure structure is on when adding to a wing/floor that was disabled.
     const structure = { ...this._config.structure };
@@ -370,6 +375,15 @@ export class HouseTempCardEditor extends HTMLElement {
       });
     });
 
+    container.querySelectorAll("[data-toggle-zone]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const zone = btn.getAttribute("data-toggle-zone");
+        if (this._collapsedZones.has(zone)) this._collapsedZones.delete(zone);
+        else this._collapsedZones.add(zone);
+        this._renderRoomsEditor();
+      });
+    });
+
     container.querySelectorAll("[data-remove-zone]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const zone = btn.getAttribute("data-remove-zone");
@@ -390,6 +404,30 @@ export class HouseTempCardEditor extends HTMLElement {
       input.addEventListener("input", handler);
       input.addEventListener("change", handler);
     });
+
+    // Hydrate native HA entity selectors
+    container.querySelectorAll(".entity-picker-host").forEach((host) => {
+      const zone = host.getAttribute("data-entity-zone");
+      const index = Number(host.getAttribute("data-entity-index"));
+      const value = host.getAttribute("data-entity-value") || "";
+
+      const selectorEl = document.createElement("ha-selector");
+      selectorEl.hass = this._hass;
+      selectorEl.selector = { entity: { domain: "sensor" } };
+      selectorEl.value = value || undefined;
+      selectorEl.label = "Sensor";
+      selectorEl.addEventListener("value-changed", (e) => {
+        e.stopPropagation();
+        const newValue = e.detail?.value ?? "";
+        // Avoid no-op loops
+        const current = (this._config.rooms?.[zone]?.[index]?.entity) || "";
+        if (newValue === current) return;
+        this._setRoom(zone, index, { entity: newValue });
+      });
+
+      host.innerHTML = "";
+      host.appendChild(selectorEl);
+    });
   }
 
   _renderZoneBlock(zone) {
@@ -397,6 +435,7 @@ export class HouseTempCardEditor extends HTMLElement {
     const enabled = this._isZoneEnabled(zone);
     const label = ZONE_LABELS[zone] || zone;
     const desc = ZONE_DESCRIPTIONS[zone] || "";
+    const collapsed = this._collapsedZones.has(zone);
     const disabledNote = !enabled
       ? `<div class="zone-disabled-note">This section is currently hidden by Structure toggles (rooms are kept).</div>`
       : "";
@@ -407,74 +446,94 @@ export class HouseTempCardEditor extends HTMLElement {
         </div>`
       : `<div class="empty-rooms">No rooms configured for this section.</div>`;
 
+    const chevron = collapsed
+      ? `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z"/></svg>`
+      : `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z"/></svg>`;
+
     return `
       <div class="zone-block" data-zone-block="${zone}">
         <div class="zone-block-header">
-          <div class="zone-block-title">
+          <button type="button" class="zone-collapse-btn" data-toggle-zone="${zone}" aria-label="Toggle ${label}" aria-expanded="${collapsed ? "false" : "true"}">
+            <span class="zone-chevron">${chevron}</span>
             <span class="zone-name">${label}</span>
             <span class="zone-count">${rooms.length} room${rooms.length === 1 ? "" : "s"}</span>
-          </div>
+          </button>
           <button type="button" class="btn btn-small btn-primary" data-add-zone="${zone}">+ Add Room</button>
         </div>
-        <div class="section-hint" style="margin:0;">${desc}</div>
-        ${disabledNote}
-        ${rows}
+        ${!collapsed ? `
+          ${disabledNote}
+          <div class="zone-body">
+            <div class="section-hint" style="margin:0;">${desc}</div>
+            ${rows}
+          </div>
+        ` : ""}
       </div>
     `;
   }
 
   _renderRoomRow(zone, room, index) {
     const name = (room?.name ?? "").replace(/"/g, "&quot;");
-    const entity = (room?.entity ?? "").replace(/"/g, "&quot;");
+    const entity = (room?.entity ?? "");
     const size = Math.max(1, Math.min(6, Number(room?.size) || 1));
     const sizeOptions = [1, 2, 3, 4, 5, 6]
       .map((n) => {
-        const labels = { 1: "S (1)", 2: "M (2)", 3: "L (3)", 4: "XL (4)", 5: "2XL (5)", 6: "3XL (6)" };
+        const labels = { 1: "S (1)", 2: "M (2)", 3: "L (3)", 4: "XL (4)", 5: "XL+ (5)", 6: "XXL (6)" };
         const sel = n === size ? " selected" : "";
         return `<option value="${n}"${sel}>${labels[n]}</option>`;
       })
       .join("");
 
+    const displayName = (room?.name || "").trim() || `Room ${index + 1}`;
+
     return `
-      <div class="room-row">
-        <div class="field">
-          <label>Room name</label>
-          <input
-            type="text"
-            value="${name}"
-            placeholder="e.g. Living Room"
-            data-room-zone="${zone}"
-            data-room-index="${index}"
-            data-room-field="name"
-          />
+      <div class="room-card">
+        <div class="room-card-top">
+          <span class="room-index">${index + 1}</span>
+          <span class="room-card-title" title="${displayName.replace(/"/g, "&quot;")}">${displayName.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</span>
+          <div class="room-card-actions">
+            <button
+              type="button"
+              class="icon-btn danger"
+              title="Remove room"
+              aria-label="Remove room"
+              data-remove-zone="${zone}"
+              data-remove-index="${index}"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"/></svg>
+            </button>
+          </div>
         </div>
-        <div class="field">
-          <label>Temperature entity</label>
-          <input
-            type="text"
-            value="${entity}"
-            placeholder="sensor.living_room_temperature"
-            data-room-zone="${zone}"
-            data-room-index="${index}"
-            data-room-field="entity"
-          />
-        </div>
-        <div class="field field-size">
-          <label>Size</label>
-          <select
-            data-room-zone="${zone}"
-            data-room-index="${index}"
-            data-room-field="size"
-          >${sizeOptions}</select>
-        </div>
-        <div class="room-row-actions">
-          <button
-            type="button"
-            class="btn btn-danger btn-icon"
-            title="Remove room"
-            data-remove-zone="${zone}"
-            data-remove-index="${index}"
-          >×</button>
+        <div class="room-fields">
+          <div class="field">
+            <label class="field-label" for="room-name-${zone}-${index}">Room name</label>
+            <input
+              id="room-name-${zone}-${index}"
+              class="native-input"
+              type="text"
+              value="${name}"
+              placeholder="e.g. Living Room"
+              data-room-zone="${zone}"
+              data-room-index="${index}"
+              data-room-field="name"
+            />
+          </div>
+          <div class="field">
+            <span class="field-label">Temperature sensor</span>
+            <div class="entity-picker-host"
+              data-entity-zone="${zone}"
+              data-entity-index="${index}"
+              data-entity-value="${entity.replace(/"/g, "&quot;")}"
+            ></div>
+          </div>
+          <div class="field field-size">
+            <label class="field-label" for="room-size-${zone}-${index}">Size</label>
+            <select
+              id="room-size-${zone}-${index}"
+              data-room-zone="${zone}"
+              data-room-index="${index}"
+              data-room-field="size"
+            >${sizeOptions}</select>
+          </div>
         </div>
       </div>
     `;

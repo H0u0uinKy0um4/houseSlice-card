@@ -404,14 +404,13 @@ function computeStats(roomReadings) {
 const EDITOR_STYLES = `
   :host {
     display: block;
-    color: var(--primary-text-color, #e1e1e1);
-    font-family: var(--paper-font-body1_-_font-family, inherit);
+    color: var(--primary-text-color);
   }
   .editor-root {
     display: flex;
     flex-direction: column;
-    gap: 20px;
-    padding: 4px 0 12px;
+    gap: 16px;
+    padding: 4px 0 8px;
   }
   .section {
     display: flex;
@@ -427,28 +426,78 @@ const EDITOR_STYLES = `
   }
   .section-title {
     margin: 0;
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--primary-text-color, #e1e1e1);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--primary-text-color);
+    letter-spacing: 0;
   }
   .section-hint {
-    font-size: 11px;
-    color: var(--secondary-text-color, #9b9b9b);
-    margin: -4px 0 0;
-    line-height: 1.4;
-  }
-  .subsection-title {
-    margin: 0;
     font-size: 12px;
-    font-weight: 600;
-    color: var(--primary-text-color, #e1e1e1);
+    color: var(--secondary-text-color);
+    margin: -4px 0 0;
+    line-height: 1.45;
   }
+  .divider {
+    height: 1px;
+    background: var(--divider-color);
+    margin: 0;
+  }
+
+  /* Buttons */
+  .btn {
+    appearance: none;
+    border: 1px solid var(--divider-color);
+    background: transparent;
+    color: var(--primary-text-color);
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    font-family: inherit;
+  }
+  .btn:hover { background: rgba(var(--rgb-primary-text-color, 255,255,255), 0.04); }
+  .btn-primary {
+    color: var(--primary-color);
+    border-color: color-mix(in srgb, var(--primary-color) 35%, var(--divider-color));
+    background: color-mix(in srgb, var(--primary-color) 8%, transparent);
+  }
+  .btn-small {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  /* Structure toggles */
+  .toggle-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+  .toggle-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--primary-text-color);
+    font-size: 14px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .toggle-pill input {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--primary-color);
+    cursor: pointer;
+  }
+  .toggle-pill.is-off {
+    color: var(--secondary-text-color);
+  }
+
   .row {
     display: flex;
-    gap: 8px;
-    align-items: center;
+    gap: 12px;
+    align-items: flex-start;
     flex-wrap: wrap;
   }
   .field {
@@ -459,183 +508,219 @@ const EDITOR_STYLES = `
     flex: 1;
   }
   .field label {
-    font-size: 11px;
-    color: var(--secondary-text-color, #9b9b9b);
-    font-weight: 500;
+    font-size: 12px;
+    color: var(--secondary-text-color);
+    font-weight: 400;
   }
-  input[type="text"],
-  input[type="number"],
   select,
   textarea {
     width: 100%;
     box-sizing: border-box;
-    background: var(--ha-card-background, #1c1c1c);
-    color: var(--primary-text-color, #e1e1e1);
-    border: 1px solid var(--divider-color, rgba(255,255,255,0.18));
-    border-radius: 8px;
-    padding: 9px 10px;
-    font-size: 13px;
+    background: var(--mdc-text-field-fill-color, var(--input-fill-color, rgba(255,255,255,0.05)));
+    color: var(--primary-text-color);
+    border: 1px solid var(--divider-color);
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 14px;
     font-family: inherit;
     outline: none;
+    min-height: 48px;
   }
-  input:focus, select:focus, textarea:focus {
-    border-color: var(--primary-color, #38bdf8);
+  select:focus, textarea:focus {
+    border-color: var(--primary-color);
   }
   textarea {
     min-height: 180px;
     resize: vertical;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--code-font-family, monospace);
     font-size: 12px;
     line-height: 1.45;
   }
-  .btn {
-    appearance: none;
-    border: 1px solid var(--divider-color, rgba(255,255,255,0.2));
-    background: var(--secondary-background-color, rgba(255,255,255,0.05));
-    color: var(--primary-text-color, #e1e1e1);
-    border-radius: 8px;
-    padding: 8px 12px;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .btn:hover {
-    filter: brightness(1.15);
-  }
-  .btn-primary {
-    background: rgba(56, 189, 248, 0.16);
-    border-color: rgba(56, 189, 248, 0.35);
-    color: #7dd3fc;
-  }
-  .btn-danger {
-    background: rgba(239, 68, 68, 0.12);
-    border-color: rgba(239, 68, 68, 0.3);
-    color: #fca5a5;
-  }
-  .btn-small {
-    padding: 6px 10px;
-    font-size: 11px;
-  }
-  .btn-icon {
-    width: 34px;
-    min-width: 34px;
-    padding: 8px 0;
-    text-align: center;
-    line-height: 1;
-  }
 
-  /* Structure toggles */
-  .toggle-grid {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .toggle-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
-    border-radius: 10px;
-    border: 1px solid var(--divider-color, rgba(255,255,255,0.18));
-    background: rgba(255,255,255,0.03);
-    color: var(--primary-text-color, #e1e1e1);
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    user-select: none;
-  }
-  .toggle-pill input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    accent-color: var(--primary-color, #38bdf8);
-    cursor: pointer;
-  }
-  .toggle-pill.is-off {
-    opacity: 0.6;
-  }
-
-  /* Room editor */
+  /* Zone blocks */
   .zone-block {
-    border: 1px solid var(--divider-color, rgba(255,255,255,0.12));
+    border: 1px solid var(--divider-color);
     border-radius: 12px;
-    padding: 12px;
-    background: rgba(255,255,255,0.02);
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
+    background: var(--ha-card-background, var(--card-background-color));
+    overflow: hidden;
   }
   .zone-block-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 10px;
+    padding: 12px 16px;
+    background: transparent;
+  }
+  .zone-collapse-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+    border: none;
+    background: transparent;
+    color: inherit;
+    padding: 4px 0;
+    margin: 0;
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+  }
+  .zone-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--secondary-text-color);
+    flex-shrink: 0;
   }
   .zone-block-title {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     min-width: 0;
   }
   .zone-name {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--primary-text-color, #e1e1e1);
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--primary-text-color);
   }
   .zone-count {
-    font-size: 10px;
-    color: var(--secondary-text-color, #9b9b9b);
-    background: rgba(255,255,255,0.06);
-    padding: 2px 7px;
-    border-radius: 999px;
+    font-size: 12px;
+    color: var(--secondary-text-color);
   }
   .zone-disabled-note {
-    font-size: 11px;
-    color: var(--secondary-text-color, #9b9b9b);
-    font-style: italic;
+    font-size: 12px;
+    color: var(--secondary-text-color);
+    padding: 0 16px 12px;
+    margin-top: -6px;
   }
+  .zone-body {
+    padding: 0 16px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .empty-rooms {
+    font-size: 13px;
+    color: var(--secondary-text-color);
+    padding: 4px 0;
+  }
+
+  /* Room cards */
   .room-list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
   }
-  .room-row {
-    display: grid;
-    grid-template-columns: minmax(120px, 1fr) minmax(160px, 1.4fr) 96px auto;
-    gap: 8px;
-    align-items: end;
-  }
-  .room-row .field { margin: 0; }
-  .field-size {
-    min-width: 96px;
-    max-width: 120px;
-  }
-  .room-row-actions {
+  .room-card {
+    border: 1px solid var(--divider-color);
+    border-radius: 12px;
+    background: var(--secondary-background-color, rgba(255,255,255,0.03));
+    padding: 12px;
     display: flex;
-    align-items: flex-end;
-    padding-bottom: 1px;
+    flex-direction: column;
+    gap: 10px;
   }
-  .empty-rooms {
+  .room-card-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .room-index {
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--primary-color) 18%, transparent);
+    color: var(--primary-color);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     font-size: 12px;
-    color: var(--secondary-text-color, #9b9b9b);
-    padding: 8px 0 2px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .room-card-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--primary-text-color);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .room-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+  }
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--secondary-text-color);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .icon-btn:hover {
+    background: rgba(var(--rgb-primary-text-color, 255,255,255), 0.06);
+    color: var(--primary-text-color);
+  }
+  .icon-btn.danger:hover {
+    background: rgba(244, 67, 54, 0.12);
+    color: var(--error-color, #f44336);
+  }
+  .icon-btn svg {
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+    display: block;
   }
 
-  .preset-row {
-    display: flex;
-    gap: 8px;
-    align-items: end;
-    flex-wrap: wrap;
+  .room-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 120px;
+    gap: 10px;
+    align-items: start;
   }
-  .preset-row .field {
-    min-width: 220px;
-    flex: 1;
+  .field-label {
+    font-size: 12px;
+    color: var(--secondary-text-color);
+    margin-bottom: 4px;
+    display: block;
+  }
+  ha-selector, ha-textfield {
+    display: block;
+    width: 100%;
+  }
+  .native-input {
+    width: 100%;
+    box-sizing: border-box;
+    background: var(--mdc-text-field-fill-color, var(--input-fill-color, rgba(255,255,255,0.05)));
+    color: var(--primary-text-color);
+    border: 1px solid var(--divider-color);
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 14px;
+    font-family: inherit;
+    outline: none;
+    min-height: 48px;
+  }
+  .native-input:focus {
+    border-color: var(--primary-color);
   }
 
   .yaml-header {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
@@ -646,31 +731,23 @@ const EDITOR_STYLES = `
     align-items: center;
   }
   .yaml-error {
-    font-size: 11px;
-    color: #fca5a5;
+    font-size: 12px;
+    color: var(--error-color, #f44336);
     line-height: 1.4;
-    min-height: 1.4em;
+    min-height: 1.2em;
   }
   .yaml-hint {
-    font-size: 11px;
-    color: var(--secondary-text-color, #9b9b9b);
+    font-size: 12px;
+    color: var(--secondary-text-color);
     line-height: 1.4;
-  }
-  .divider {
-    height: 1px;
-    background: var(--divider-color, rgba(255,255,255,0.1));
-    margin: 2px 0;
+    margin-top: 4px;
   }
 
-  @media (max-width: 600px) {
-    .room-row {
+  @media (max-width: 700px) {
+    .room-fields {
       grid-template-columns: 1fr;
-      gap: 6px;
-      padding: 8px;
-      border: 1px solid rgba(255,255,255,0.06);
-      border-radius: 8px;
+      gap: 8px;
     }
-    .room-row-actions { padding-bottom: 0; }
   }
 `;
 
@@ -1627,6 +1704,7 @@ class HouseTempCardEditor extends HTMLElement {
     this._initialized = false;
     this._yamlDraft = "";
     this._yamlError = "";
+    this._collapsedZones = new Set();
   }
 
   setConfig(config) {
@@ -1645,6 +1723,9 @@ class HouseTempCardEditor extends HTMLElement {
     if (generalForm) generalForm.hass = hass;
     const thresholdForm = this.shadowRoot.getElementById("threshold-form");
     if (thresholdForm) thresholdForm.hass = hass;
+    this.shadowRoot.querySelectorAll("ha-selector").forEach((el) => {
+      el.hass = hass;
+    });
   }
 
   _emitConfig() {
@@ -1697,7 +1778,8 @@ class HouseTempCardEditor extends HTMLElement {
   _addRoom(zone) {
     const rooms = deepClone(this._config.rooms);
     if (!rooms[zone]) rooms[zone] = [];
-    rooms[zone].push({ name: `New ${ZONE_LABELS[zone] || "Room"}`, entity: "" });
+    rooms[zone].push({ name: `New ${ZONE_LABELS[zone] || "Room"}`, entity: "", size: 1 });
+    this._collapsedZones.delete(zone);
     this._config = cloneConfig({ ...this._config, rooms });
     // Ensure structure is on when adding to a wing/floor that was disabled.
     const structure = { ...this._config.structure };
@@ -1945,6 +2027,15 @@ class HouseTempCardEditor extends HTMLElement {
       });
     });
 
+    container.querySelectorAll("[data-toggle-zone]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const zone = btn.getAttribute("data-toggle-zone");
+        if (this._collapsedZones.has(zone)) this._collapsedZones.delete(zone);
+        else this._collapsedZones.add(zone);
+        this._renderRoomsEditor();
+      });
+    });
+
     container.querySelectorAll("[data-remove-zone]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const zone = btn.getAttribute("data-remove-zone");
@@ -1965,6 +2056,30 @@ class HouseTempCardEditor extends HTMLElement {
       input.addEventListener("input", handler);
       input.addEventListener("change", handler);
     });
+
+    // Hydrate native HA entity selectors
+    container.querySelectorAll(".entity-picker-host").forEach((host) => {
+      const zone = host.getAttribute("data-entity-zone");
+      const index = Number(host.getAttribute("data-entity-index"));
+      const value = host.getAttribute("data-entity-value") || "";
+
+      const selectorEl = document.createElement("ha-selector");
+      selectorEl.hass = this._hass;
+      selectorEl.selector = { entity: { domain: "sensor" } };
+      selectorEl.value = value || undefined;
+      selectorEl.label = "Sensor";
+      selectorEl.addEventListener("value-changed", (e) => {
+        e.stopPropagation();
+        const newValue = e.detail?.value ?? "";
+        // Avoid no-op loops
+        const current = (this._config.rooms?.[zone]?.[index]?.entity) || "";
+        if (newValue === current) return;
+        this._setRoom(zone, index, { entity: newValue });
+      });
+
+      host.innerHTML = "";
+      host.appendChild(selectorEl);
+    });
   }
 
   _renderZoneBlock(zone) {
@@ -1972,6 +2087,7 @@ class HouseTempCardEditor extends HTMLElement {
     const enabled = this._isZoneEnabled(zone);
     const label = ZONE_LABELS[zone] || zone;
     const desc = ZONE_DESCRIPTIONS[zone] || "";
+    const collapsed = this._collapsedZones.has(zone);
     const disabledNote = !enabled
       ? `<div class="zone-disabled-note">This section is currently hidden by Structure toggles (rooms are kept).</div>`
       : "";
@@ -1982,74 +2098,94 @@ class HouseTempCardEditor extends HTMLElement {
         </div>`
       : `<div class="empty-rooms">No rooms configured for this section.</div>`;
 
+    const chevron = collapsed
+      ? `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z"/></svg>`
+      : `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z"/></svg>`;
+
     return `
       <div class="zone-block" data-zone-block="${zone}">
         <div class="zone-block-header">
-          <div class="zone-block-title">
+          <button type="button" class="zone-collapse-btn" data-toggle-zone="${zone}" aria-label="Toggle ${label}" aria-expanded="${collapsed ? "false" : "true"}">
+            <span class="zone-chevron">${chevron}</span>
             <span class="zone-name">${label}</span>
             <span class="zone-count">${rooms.length} room${rooms.length === 1 ? "" : "s"}</span>
-          </div>
+          </button>
           <button type="button" class="btn btn-small btn-primary" data-add-zone="${zone}">+ Add Room</button>
         </div>
-        <div class="section-hint" style="margin:0;">${desc}</div>
-        ${disabledNote}
-        ${rows}
+        ${!collapsed ? `
+          ${disabledNote}
+          <div class="zone-body">
+            <div class="section-hint" style="margin:0;">${desc}</div>
+            ${rows}
+          </div>
+        ` : ""}
       </div>
     `;
   }
 
   _renderRoomRow(zone, room, index) {
     const name = (room?.name ?? "").replace(/"/g, "&quot;");
-    const entity = (room?.entity ?? "").replace(/"/g, "&quot;");
+    const entity = (room?.entity ?? "");
     const size = Math.max(1, Math.min(6, Number(room?.size) || 1));
     const sizeOptions = [1, 2, 3, 4, 5, 6]
       .map((n) => {
-        const labels = { 1: "S (1)", 2: "M (2)", 3: "L (3)", 4: "XL (4)", 5: "2XL (5)", 6: "3XL (6)" };
+        const labels = { 1: "S (1)", 2: "M (2)", 3: "L (3)", 4: "XL (4)", 5: "XL+ (5)", 6: "XXL (6)" };
         const sel = n === size ? " selected" : "";
         return `<option value="${n}"${sel}>${labels[n]}</option>`;
       })
       .join("");
 
+    const displayName = (room?.name || "").trim() || `Room ${index + 1}`;
+
     return `
-      <div class="room-row">
-        <div class="field">
-          <label>Room name</label>
-          <input
-            type="text"
-            value="${name}"
-            placeholder="e.g. Living Room"
-            data-room-zone="${zone}"
-            data-room-index="${index}"
-            data-room-field="name"
-          />
+      <div class="room-card">
+        <div class="room-card-top">
+          <span class="room-index">${index + 1}</span>
+          <span class="room-card-title" title="${displayName.replace(/"/g, "&quot;")}">${displayName.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</span>
+          <div class="room-card-actions">
+            <button
+              type="button"
+              class="icon-btn danger"
+              title="Remove room"
+              aria-label="Remove room"
+              data-remove-zone="${zone}"
+              data-remove-index="${index}"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"/></svg>
+            </button>
+          </div>
         </div>
-        <div class="field">
-          <label>Temperature entity</label>
-          <input
-            type="text"
-            value="${entity}"
-            placeholder="sensor.living_room_temperature"
-            data-room-zone="${zone}"
-            data-room-index="${index}"
-            data-room-field="entity"
-          />
-        </div>
-        <div class="field field-size">
-          <label>Size</label>
-          <select
-            data-room-zone="${zone}"
-            data-room-index="${index}"
-            data-room-field="size"
-          >${sizeOptions}</select>
-        </div>
-        <div class="room-row-actions">
-          <button
-            type="button"
-            class="btn btn-danger btn-icon"
-            title="Remove room"
-            data-remove-zone="${zone}"
-            data-remove-index="${index}"
-          >×</button>
+        <div class="room-fields">
+          <div class="field">
+            <label class="field-label" for="room-name-${zone}-${index}">Room name</label>
+            <input
+              id="room-name-${zone}-${index}"
+              class="native-input"
+              type="text"
+              value="${name}"
+              placeholder="e.g. Living Room"
+              data-room-zone="${zone}"
+              data-room-index="${index}"
+              data-room-field="name"
+            />
+          </div>
+          <div class="field">
+            <span class="field-label">Temperature sensor</span>
+            <div class="entity-picker-host"
+              data-entity-zone="${zone}"
+              data-entity-index="${index}"
+              data-entity-value="${entity.replace(/"/g, "&quot;")}"
+            ></div>
+          </div>
+          <div class="field field-size">
+            <label class="field-label" for="room-size-${zone}-${index}">Size</label>
+            <select
+              id="room-size-${zone}-${index}"
+              data-room-zone="${zone}"
+              data-room-index="${index}"
+              data-room-field="size"
+            >${sizeOptions}</select>
+          </div>
         </div>
       </div>
     `;
