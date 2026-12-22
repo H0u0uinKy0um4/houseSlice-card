@@ -287,12 +287,6 @@ export const EDITOR_STYLES = `
     flex-direction: column;
     gap: 8px;
   }
-  .room-top-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 10px;
-    align-items: end;
-  }
   .field-label {
     font-size: 12px;
     color: var(--secondary-text-color);
@@ -319,42 +313,49 @@ export const EDITOR_STYLES = `
   .native-input:focus {
     border-color: var(--primary-color);
   }
-  .size-stepper {
+  .room-name-input {
+    flex: 1;
+    min-width: 0;
+    min-height: 42px;
+    padding: 8px 12px;
+  }
+  .size-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .size-row-label {
+    margin: 0;
+    min-width: 34px;
+  }
+  .size-segments {
     display: inline-flex;
     align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .size-seg {
+    min-width: 36px;
+    height: 32px;
+    padding: 0 8px;
+    border-radius: 8px;
     border: 1px solid var(--outline-color, var(--divider-color));
-    border-radius: 10px;
-    overflow: hidden;
-    background: var(--mdc-text-field-fill-color, var(--input-fill-color, rgba(255,255,255,0.05)));
-    min-height: 48px;
-  }
-  .size-btn {
-    width: 36px;
-    height: 48px;
-    border: none;
     background: transparent;
-    color: var(--primary-text-color);
-    font-size: 18px;
-    cursor: pointer;
-    padding: 0;
-  }
-  .size-btn:hover {
-    background: rgba(var(--rgb-primary-text-color,255,255,255),0.06);
-  }
-  .size-value {
-    min-width: 44px;
-    text-align: center;
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--primary-text-color);
-    padding: 0 4px;
-    user-select: none;
-  }
-  .size-caption {
-    font-size: 11px;
     color: var(--secondary-text-color);
-    margin-top: 4px;
-    text-align: center;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .size-seg:hover {
+    background: rgba(var(--rgb-primary-text-color,255,255,255),0.06);
+    color: var(--primary-text-color);
+  }
+  .size-seg.active {
+    background: color-mix(in srgb, var(--primary-color) 16%, transparent);
+    border-color: color-mix(in srgb, var(--primary-color) 45%, var(--divider-color));
+    color: var(--primary-color);
   }
 
   .yaml-header {

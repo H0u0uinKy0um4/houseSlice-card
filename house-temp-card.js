@@ -690,12 +690,6 @@ const EDITOR_STYLES = `
     flex-direction: column;
     gap: 8px;
   }
-  .room-top-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 10px;
-    align-items: end;
-  }
   .field-label {
     font-size: 12px;
     color: var(--secondary-text-color);
@@ -722,42 +716,49 @@ const EDITOR_STYLES = `
   .native-input:focus {
     border-color: var(--primary-color);
   }
-  .size-stepper {
+  .room-name-input {
+    flex: 1;
+    min-width: 0;
+    min-height: 42px;
+    padding: 8px 12px;
+  }
+  .size-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .size-row-label {
+    margin: 0;
+    min-width: 34px;
+  }
+  .size-segments {
     display: inline-flex;
     align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .size-seg {
+    min-width: 36px;
+    height: 32px;
+    padding: 0 8px;
+    border-radius: 8px;
     border: 1px solid var(--outline-color, var(--divider-color));
-    border-radius: 10px;
-    overflow: hidden;
-    background: var(--mdc-text-field-fill-color, var(--input-fill-color, rgba(255,255,255,0.05)));
-    min-height: 48px;
-  }
-  .size-btn {
-    width: 36px;
-    height: 48px;
-    border: none;
     background: transparent;
-    color: var(--primary-text-color);
-    font-size: 18px;
-    cursor: pointer;
-    padding: 0;
-  }
-  .size-btn:hover {
-    background: rgba(var(--rgb-primary-text-color,255,255,255),0.06);
-  }
-  .size-value {
-    min-width: 44px;
-    text-align: center;
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--primary-text-color);
-    padding: 0 4px;
-    user-select: none;
-  }
-  .size-caption {
-    font-size: 11px;
     color: var(--secondary-text-color);
-    margin-top: 4px;
-    text-align: center;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .size-seg:hover {
+    background: rgba(var(--rgb-primary-text-color,255,255,255),0.06);
+    color: var(--primary-text-color);
+  }
+  .size-seg.active {
+    background: color-mix(in srgb, var(--primary-color) 16%, transparent);
+    border-color: color-mix(in srgb, var(--primary-color) 45%, var(--divider-color));
+    color: var(--primary-color);
   }
 
   .yaml-header {
@@ -2099,21 +2100,20 @@ class HouseTempCardEditor extends HTMLElement {
       input.addEventListener("change", handler);
     });
 
-    // Size steppers
-    container.querySelectorAll("[data-size-inc],[data-size-dec]").forEach((btn) => {
+    // Size segmented buttons
+    container.querySelectorAll("[data-size-set]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const inc = btn.hasAttribute("data-size-inc");
-        const zone = btn.getAttribute(inc ? "data-size-inc" : "data-size-dec");
+        const zone = btn.getAttribute("data-size-set");
         const index = Number(btn.getAttribute("data-size-index"));
+        const next = Math.max(1, Math.min(6, Number(btn.getAttribute("data-size-value")) || 1));
         const current = Math.max(1, Math.min(6, Number(this._config.rooms?.[zone]?.[index]?.size) || 1));
-        const next = Math.max(1, Math.min(6, current + (inc ? 1 : -1)));
         if (next === current) return;
         this._setRoom(zone, index, { size: next });
         this._renderRoomsEditor();
       });
     });
 
-    // Hydrate native HA entity selectors
+    // Hydrate native HA entity selectors (only when structural render created hosts)
     container.querySelectorAll(".entity-picker-host").forEach((host) => {
       const zone = host.getAttribute("data-entity-zone");
       const index = Number(host.getAttribute("data-entity-index"));
@@ -2121,9 +2121,10 @@ class HouseTempCardEditor extends HTMLElement {
 
       const selectorEl = document.createElement("ha-selector");
       selectorEl.hass = this._hass;
-      selectorEl.selector = { entity: { domain: "sensor" } };
+      selectorEl.selector = { entity: { domain: "sensor", device_class: "temperature" } };
       selectorEl.value = value || undefined;
       selectorEl.label = "Temperature sensor";
+      selectorEl.required = false;
       selectorEl.addEventListener("value-changed", (e) => {
         e.stopPropagation();
         const newValue = e.detail?.value ?? "";
@@ -2183,15 +2184,27 @@ class HouseTempCardEditor extends HTMLElement {
     const name = (room?.name ?? "").replace(/"/g, "&quot;");
     const entity = (room?.entity ?? "");
     const size = Math.max(1, Math.min(6, Number(room?.size) || 1));
-    const sizeLabel = { 1: "S", 2: "M", 3: "L", 4: "XL", 5: "XL+", 6: "XXL" }[size] || `S${size}`;
-
-    const displayName = (room?.name || "").trim() || `Room ${index + 1}`;
+    const sizeOptions = [1, 2, 3, 4, 5, 6].map((n) => {
+      const labels = { 1: "S", 2: "M", 3: "L", 4: "XL", 5: "XL+", 6: "XXL" };
+      const active = n === size ? " active" : "";
+      return `<button type="button" class="size-seg${active}" data-size-set="${zone}" data-size-index="${index}" data-size-value="${n}" title="Width ${n}">${labels[n]}</button>`;
+    }).join("");
 
     return `
       <div class="room-card">
         <div class="room-card-top">
           <span class="room-index">${index + 1}</span>
-          <span class="room-card-title" title="${displayName.replace(/"/g, "&quot;")}">${displayName.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</span>
+          <input
+            id="room-name-${zone}-${index}"
+            class="native-input room-name-input"
+            type="text"
+            value="${name}"
+            placeholder="Room name"
+            aria-label="Room name"
+            data-room-zone="${zone}"
+            data-room-index="${index}"
+            data-room-field="name"
+          />
           <div class="room-card-actions">
             <button
               type="button"
@@ -2206,35 +2219,16 @@ class HouseTempCardEditor extends HTMLElement {
           </div>
         </div>
         <div class="room-fields">
-          <div class="room-top-row">
-            <div class="field">
-              <label class="field-label" for="room-name-${zone}-${index}">Room name</label>
-              <input
-                id="room-name-${zone}-${index}"
-                class="native-input"
-                type="text"
-                value="${name}"
-                placeholder="e.g. Living Room"
-                data-room-zone="${zone}"
-                data-room-index="${index}"
-                data-room-field="name"
-              />
-            </div>
-            <div class="field field-size">
-              <span class="field-label">Width</span>
-              <div class="size-stepper" title="Visual width weight (${size})">
-                <button type="button" class="size-btn" data-size-dec="${zone}" data-size-index="${index}" aria-label="Decrease width">−</button>
-                <span class="size-value" aria-live="polite">${sizeLabel} · ${size}</span>
-                <button type="button" class="size-btn" data-size-inc="${zone}" data-size-index="${index}" aria-label="Increase width">+</button>
-              </div>
-            </div>
-          </div>
-          <div class="field">
+          <div class="field entity-field">
             <div class="entity-picker-host"
               data-entity-zone="${zone}"
               data-entity-index="${index}"
               data-entity-value="${entity.replace(/"/g, "&quot;")}"
             ></div>
+          </div>
+          <div class="size-row">
+            <span class="field-label size-row-label">Width</span>
+            <div class="size-segments" role="group" aria-label="Room width">${sizeOptions}</div>
           </div>
         </div>
       </div>
