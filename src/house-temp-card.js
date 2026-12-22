@@ -133,7 +133,7 @@ export class HouseTempCard extends HTMLElement {
 
     return `
       <div class="room-cell${clickable}"${title}${dataEntity}
-           style="background:${style.gradient}; border-color:${style.border}; min-height:${minH}px; flex:${size} 1 ${minW}px; min-width:${minW}px;">
+           style="background:${style.gradient}; border-color:${style.border}; min-height:${minH}px; flex:${size} 0 ${minW}px; min-width:${minW}px;">
         <div class="room-name" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
         <div class="room-temp ${missing ? "is-missing" : ""}">${valueText}</div>
       </div>
@@ -341,7 +341,6 @@ export class HouseTempCard extends HTMLElement {
     const hasBasementMiddle = showBasement && (basementSlots.middle.length > 0 || !!basementSlots.full);
     const basementFull = showBasement && !!basementSlots.full;
 
-    // Column exists if wing is enabled OR basement rooms are placed there.
     const showLeft = showLeftWing || hasBasementLeft;
     const showRight = showRightWing || hasBasementRight;
 
@@ -353,55 +352,49 @@ export class HouseTempCard extends HTMLElement {
     const rightUnits = showRight ? Math.max(showRightWing ? sumRoomSizes(this._config.rooms.right) : 0, basementRightUnits, 1) : 0;
     const upperUnits = showUpper ? sumRoomSizes(this._config.rooms.upper) : 0;
     const groundUnits = sumRoomSizes(this._config.rooms.ground);
-    const centerUnits = Math.max(upperUnits, groundUnits, basementMiddleUnits, 1);
+    // Ground/basement tracks are based on ground+basement (NOT upper floor) to avoid bloat.
+    const centerUnits = Math.max(groundUnits, basementMiddleUnits, 1);
 
-    // Build 3-track grid: [left] [center] [right]
+    // Upper block (roof + 2nd floor) sized by its own rooms.
+    const upperBlock = `
+      <div class="upper-block">
+        <div class="upper-block-inner" style="width:max-content; min-width:min-content; max-width:100%;">
+          <div class="attic-wrap${atticClickable}"${atticEntityAttr}${atticTitle}>
+            <svg viewBox="0 0 280 84" class="roof-svg" preserveAspectRatio="none" aria-hidden="true">
+              <polygon points="140,6 276,82 4,82" fill="${atticStyle.bg}" stroke="${atticStyle.border}" stroke-width="2" stroke-linejoin="round"></polygon>
+              <polyline points="-6,86 140,4 286,86" fill="none" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></polyline>
+              <rect x="202" y="16" width="18" height="30" rx="2" fill="#1c1c1c" stroke="rgba(255,255,255,0.32)" stroke-width="2"></rect>
+            </svg>
+            <div class="attic-label">
+              <span class="attic-name">${escapeHtml(atticName)}</span>
+              <span class="attic-temp">${escapeHtml(atticTemp)}</span>
+            </div>
+          </div>
+          ${showUpper ? `
+            <div class="house-shell border-top">
+              ${this._renderZoneGroup("upper", 70, "No 2nd floor rooms")}
+            </div>
+          ` : ""}
+        </div>
+      </div>
+    `;
+
+    // Build 3-track grid for ground + basement: [left] [center] [right]
     const cols = [];
     if (showLeft) cols.push(`minmax(min-content, ${leftUnits}fr)`);
     cols.push(`minmax(min-content, ${centerUnits}fr)`);
     if (showRight) cols.push(`minmax(min-content, ${rightUnits}fr)`);
     const gridStyle = `grid-template-columns:${cols.join(" ")};`;
 
-    // Column positions (1-based)
     let col = 1;
     const leftCol = showLeft ? col++ : 0;
     const centerCol = col++;
     const rightCol = showRight ? col++ : 0;
-    const totalCols = col - 1;
-
-    // Basement: center it under the middle section (span center column only).
-    // Use a small inset via padding on the basement wrapper for the "partial basement" look.
-    const basementCol = centerCol;
 
     return `
       <div class="house-canvas">
+        ${upperBlock}
         <div class="house-grid align-end" style="${gridStyle}">
-          <!-- Roof row -->
-          ${showLeft ? `<div style="grid-column:${leftCol};"></div>` : ""}
-          <div style="grid-column:${centerCol};">
-            <div class="attic-wrap${atticClickable}"${atticEntityAttr}${atticTitle}>
-              <svg viewBox="0 0 280 84" class="roof-svg" preserveAspectRatio="none" aria-hidden="true">
-                <polygon points="140,6 276,82 4,82" fill="${atticStyle.bg}" stroke="${atticStyle.border}" stroke-width="2" stroke-linejoin="round"></polygon>
-                <polyline points="-6,86 140,4 286,86" fill="none" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></polyline>
-                <rect x="202" y="16" width="18" height="30" rx="2" fill="#1c1c1c" stroke="rgba(255,255,255,0.32)" stroke-width="2"></rect>
-              </svg>
-              <div class="attic-label">
-                <span class="attic-name">${escapeHtml(atticName)}</span>
-                <span class="attic-temp">${escapeHtml(atticTemp)}</span>
-              </div>
-            </div>
-          </div>
-          ${showRight ? `<div style="grid-column:${rightCol};"></div>` : ""}
-
-          <!-- 2nd floor -->
-          ${showUpper ? `
-            ${showLeft ? `<div style="grid-column:${leftCol};"></div>` : ""}
-            <div class="house-shell border-top" style="grid-column:${centerCol};">
-              ${this._renderZoneGroup("upper", 70, "No 2nd floor rooms")}
-            </div>
-            ${showRight ? `<div style="grid-column:${rightCol};"></div>` : ""}
-          ` : ""}
-
           <!-- 1st floor -->
           ${showLeft ? (showLeftWing ? `
             <div class="wing-col-left" style="grid-column:${leftCol};">
@@ -653,6 +646,24 @@ export class HouseTempCard extends HTMLElement {
         overflow-y: hidden;
         -webkit-overflow-scrolling: touch;
       }
+      .upper-block {
+        display: flex;
+        justify-content: center;
+        width: 100%;
+        min-width: min-content;
+      }
+      .upper-block-inner {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        width: max-content;
+        min-width: min-content;
+        max-width: 100%;
+      }
+      .upper-block-inner .house-shell {
+        width: auto;
+        min-width: min-content;
+      }
       .house-grid {
         display: grid;
         gap: 0;
@@ -671,6 +682,8 @@ export class HouseTempCard extends HTMLElement {
         padding: 6px;
         box-sizing: border-box;
         min-width: 0;
+        width: fit-content;
+        max-width: 100%;
       }
       .house-shell.border-top {
         border-top: 2px solid rgba(255,255,255,0.25);
@@ -702,6 +715,8 @@ export class HouseTempCard extends HTMLElement {
         padding: 6px;
         box-sizing: border-box;
         min-width: 0;
+        width: fit-content;
+        max-width: 100%;
       }
       .border-top { border-top: 2px solid rgba(255,255,255,0.25); }
       .border-right { border-right: 2px solid rgba(255,255,255,0.25); }
@@ -718,6 +733,8 @@ export class HouseTempCard extends HTMLElement {
         padding: 6px;
         box-sizing: border-box;
         min-width: 0;
+        width: fit-content;
+        max-width: 100%;
       }
       .basement-wrap {
         padding: 0;
