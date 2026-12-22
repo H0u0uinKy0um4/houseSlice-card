@@ -129,9 +129,8 @@ export class HouseTempCard extends HTMLElement {
     const missing = reading && reading.missing;
     const valueText = missing ? "missing" : escapeHtml(display);
     const size = Math.max(1, Number(reading?.size) || 1);
-    const minW = size * 84;
-
-    const maxW = size * 160;
+    const minW = 44 + size * 14;
+    const maxW = 70 + size * 30;
     return `
       <div class="room-cell${clickable}"${title}${dataEntity}
            style="background:${style.gradient}; border-color:${style.border}; min-height:${minH}px; flex:${size} 1 ${minW}px; min-width:${minW}px; max-width:${maxW}px;">
