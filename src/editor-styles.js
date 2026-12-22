@@ -214,34 +214,34 @@ export const EDITOR_STYLES = `
     border: 1px solid var(--divider-color);
     border-radius: 12px;
     background: var(--secondary-background-color, rgba(255,255,255,0.03));
-    padding: 12px;
+    padding: 10px 12px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
   }
   .room-card-top {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
   }
   .room-index {
-    width: 28px;
-    height: 28px;
+    width: 24px;
+    height: 24px;
     border-radius: 999px;
     background: color-mix(in srgb, var(--primary-color) 18%, transparent);
     color: var(--primary-color);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 600;
     flex-shrink: 0;
   }
   .room-card-title {
     flex: 1;
     min-width: 0;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 500;
     color: var(--primary-text-color);
     overflow: hidden;
@@ -255,8 +255,8 @@ export const EDITOR_STYLES = `
     margin-left: auto;
   }
   .icon-btn {
-    width: 36px;
-    height: 36px;
+    width: 32px;
+    height: 32px;
     border: none;
     border-radius: 8px;
     background: transparent;
@@ -283,10 +283,15 @@ export const EDITOR_STYLES = `
   }
 
   .room-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .room-top-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 120px;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 10px;
-    align-items: start;
+    align-items: end;
   }
   .field-label {
     font-size: 12px;
@@ -303,7 +308,7 @@ export const EDITOR_STYLES = `
     box-sizing: border-box;
     background: var(--mdc-text-field-fill-color, var(--input-fill-color, rgba(255,255,255,0.05)));
     color: var(--primary-text-color);
-    border: 1px solid var(--divider-color);
+    border: 1px solid var(--outline-color, var(--divider-color));
     border-radius: 10px;
     padding: 10px 12px;
     font-size: 14px;
@@ -313,6 +318,43 @@ export const EDITOR_STYLES = `
   }
   .native-input:focus {
     border-color: var(--primary-color);
+  }
+  .size-stepper {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--outline-color, var(--divider-color));
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--mdc-text-field-fill-color, var(--input-fill-color, rgba(255,255,255,0.05)));
+    min-height: 48px;
+  }
+  .size-btn {
+    width: 36px;
+    height: 48px;
+    border: none;
+    background: transparent;
+    color: var(--primary-text-color);
+    font-size: 18px;
+    cursor: pointer;
+    padding: 0;
+  }
+  .size-btn:hover {
+    background: rgba(var(--rgb-primary-text-color,255,255,255),0.06);
+  }
+  .size-value {
+    min-width: 44px;
+    text-align: center;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--primary-text-color);
+    padding: 0 4px;
+    user-select: none;
+  }
+  .size-caption {
+    font-size: 11px;
+    color: var(--secondary-text-color);
+    margin-top: 4px;
+    text-align: center;
   }
 
   .yaml-header {
