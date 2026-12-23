@@ -460,6 +460,125 @@ export class HouseTempCard extends HTMLElement {
     `;
   }
 
+  _roomReading(zone, index) {
+    const rooms = this._config.rooms?.[zone] || [];
+    const room = rooms[index];
+    if (!room) return { name: "Room", entity: "", value: null, unit: this._config.temperature_unit || "°C", display: "—", missing: true, size: 1 };
+    const t = getEntityDisplay(this._hass, room.entity, this._config.temperature_unit || "°C");
+    return {
+      name: room.name || "Room",
+      entity: room.entity || "",
+      value: t.value,
+      unit: t.unit,
+      display: t.display,
+      missing: !!(room.entity && (t.value === null || t.value === undefined)),
+      size: Math.max(1, Number(room.size) || 1),
+    };
+  }
+
+  _renderHouseFromModel() {
+    const model = solveHouseLayout(this._config);
+    const { w, h } = model.viewBox;
+    const thresholds = this._config.thresholds;
+
+    // Helper for pct positioning
+    const pct = (v, total) => (v / total) * 100;
+    const rectStyle = (r) => `left:${pct(r.x,w)}%;top:${pct(r.y,h)}%;width:${pct(r.w,w)}%;height:${pct(r.h,h)}%;`;
+
+    // Structural SVG
+    const roofFill = (zone) => {
+      // attic uses attic reading
+      const r = this._roomReading("attic", 0);
+      const st = getThermalStyle(r.value, thresholds);
+      return st;
+    };
+    const atticReading = this._roomReading("attic", 0);
+    const atticStyle = getThermalStyle(atticReading.value, thresholds);
+
+    const poly = (pts) => pts.map(p => p.map(n => Number(n.toFixed(2))).join(",")).join(" ");
+
+    const roofSvg = model.roofs.map((r) => {
+      if (r.type === "polygon") {
+        const isMain = r.id === "main-roof";
+        const fill = isMain ? atticStyle.bg : "rgba(255,255,255,0.04)";
+        const stroke = isMain ? atticStyle.border : "none";
+        return `<polygon points="${poly(r.points)}" fill="${fill}" stroke="${stroke}" stroke-width="${isMain ? 1.5 : 0}" stroke-linejoin="round"></polygon>`;
+      }
+      if (r.type === "polyline") {
+        return `<polyline points="${poly(r.points)}" fill="none" stroke="rgba(255,255,255,0.42)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>`;
+      }
+      return "";
+    }).join("");
+
+    // Shell outlines
+    const shellSvg = model.shells.filter(s => s.kind !== "attic").map((s) => {
+      const isBasement = s.kind === "basement";
+      const stroke = isBasement ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.28)";
+      const fill = isBasement ? "rgba(0,0,0,0.28)" : "rgba(255,255,255,0.02)";
+      const sw = isBasement ? 1.2 : 1.8;
+      const rx = isBasement ? 0 : 0;
+      // ground line marker (greenish) on ground shell bottom? keep simple
+      const groundLine = s.kind === "core" && s.zone === "ground"
+        ? `<line x1="${s.x}" y1="${s.y + s.h}" x2="${s.x + s.w}" y2="${s.y + s.h}" stroke="rgba(126, 217, 87, 0.35)" stroke-width="2"></line>`
+        : "";
+      const topLine = (s.kind === "core" || s.kind.startsWith("wing"))
+        ? `<line x1="${s.x}" y1="${s.y}" x2="${s.x + s.w}" y2="${s.y}" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"></line>`
+        : "";
+      return `
+        <rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" rx="${rx}"></rect>
+        ${topLine}
+        ${groundLine}
+      `;
+    }).join("");
+
+    // Chimney on main roof
+    const chimney = `<rect x="${model.tracks.mid.x + model.tracks.mid.w * 0.72}" y="${model.viewBox.h ? 18 : 18}" width="14" height="28" rx="2" fill="#1c1c1c" stroke="rgba(255,255,255,0.32)" stroke-width="1.5"></rect>`;
+
+    // Room tiles (HTML overlay)
+    const roomTiles = model.rooms.map((rm) => {
+      const reading = this._roomReading(rm.zone, rm.index);
+      const style = getThermalStyle(reading.value, thresholds);
+      const missing = reading.missing;
+      const entity = reading.entity || "";
+      const clickable = entity ? " clickable" : "";
+      const title = entity ? ` title="${escapeHtml(entity)}"` : "";
+      const dataEntity = entity ? ` data-entity="${escapeHtml(entity)}"` : "";
+      const valueText = missing ? "missing" : escapeHtml(reading.display);
+      return `
+        <div class="room-tile${clickable}"${title}${dataEntity}
+             style="${rectStyle(rm)}background:${style.gradient};border-color:${style.border};">
+          <div class="room-name" title="${escapeHtml(reading.name)}">${escapeHtml(reading.name)}</div>
+          <div class="room-temp ${missing ? "is-missing" : ""}">${valueText}</div>
+        </div>
+      `;
+    }).join("");
+
+    // Attic label (HTML overlay, centered in attic shell)
+    const atticShell = model.shells.find(s => s.id === "attic");
+    const atticLabel = atticShell ? `
+      <div class="attic-label-overlay${atticReading.entity ? " clickable" : ""}"
+           ${atticReading.entity ? `data-entity="${escapeHtml(atticReading.entity)}" title="${escapeHtml(atticReading.entity)}"` : ""}
+           style="left:${pct(atticShell.x, w)}%;top:${pct(atticShell.y + atticShell.h * 0.45, h)}%;width:${pct(atticShell.w, w)}%;height:${pct(atticShell.h * 0.45, h)}%;">
+        <span class="attic-name">${escapeHtml(atticReading.name || "Attic")}</span>
+        <span class="attic-temp">${escapeHtml(atticReading.display)}</span>
+      </div>
+    ` : "";
+
+    return `
+      <div class="house-stage" style="aspect-ratio:${w} / ${h};">
+        <svg class="house-geo" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMin meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          ${shellSvg}
+          ${roofSvg}
+          ${chimney}
+        </svg>
+        <div class="house-overlay">
+          ${roomTiles}
+          ${atticLabel}
+        </div>
+      </div>
+    `;
+  }
+
   _render() {
     if (!this._config || !this.shadowRoot) return;
 
@@ -474,8 +593,7 @@ export class HouseTempCard extends HTMLElement {
     const stats = computeStats(allReadings);
     const atticReading = this._getRoomReading("attic", 0);
 
-    const isSplit = this._config.layout === "split";
-    const canvas = isSplit ? this._renderSplitCanvas(atticReading) : this._renderExtensionCanvas(atticReading);
+    const canvas = this._renderHouseFromModel();
 
     this.shadowRoot.innerHTML = `
       <style>${this._styles()}</style>
@@ -486,10 +604,8 @@ export class HouseTempCard extends HTMLElement {
             ${this._renderLegend()}
           </div>
           ${this._renderHeader(stats, outside)}
-          <div class="house-scale-viewport" id="house-scale-viewport">
-            <div class="house-scale-inner" id="house-scale-inner">
-              ${canvas}
-            </div>
+          <div class="house-viewport">
+            ${canvas}
           </div>
           ${this._renderFooter(stats)}
         </div>
@@ -497,7 +613,6 @@ export class HouseTempCard extends HTMLElement {
     `;
 
     this._bindInteractions();
-    this._scheduleScaleHouse();
   }
 
   _bindInteractions() {
@@ -640,6 +755,47 @@ export class HouseTempCard extends HTMLElement {
         overflow-x: clip;
         overflow-y: visible;
       }
+
+      /* New SVG + HTML overlay layout */
+      .house-viewport { width: 100%; overflow: hidden; }
+      .house-stage { position: relative; width: 100%; max-width: 100%; margin: 0 auto; }
+      .house-geo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+      .house-overlay { position: absolute; inset: 0; }
+      .room-tile {
+        position: absolute;
+        box-sizing: border-box;
+        border: 1px solid rgba(255,255,255,0.16);
+        border-radius: 3px;
+        padding: 6px 8px 5px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: flex-start;
+        gap: 2px;
+        overflow: hidden;
+        min-width: 0;
+        transition: filter 120ms ease, box-shadow 120ms ease;
+      }
+      .room-tile.clickable { cursor: pointer; }
+      .room-tile.clickable:hover {
+        filter: brightness(1.08);
+        box-shadow: inset 0 0 0 1px rgba(255,255,255,0.2);
+        z-index: 2;
+      }
+      .attic-label-overlay {
+        position: absolute;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        pointer-events: none;
+        color: #fff;
+        text-shadow: 0 1px 6px rgba(0,0,0,0.75);
+        font-size: 13px;
+      }
+      .attic-label-overlay.clickable { pointer-events: auto; cursor: pointer; }
+      .attic-label-overlay .attic-name { font-weight: 600; color: rgba(255,255,255,0.95); }
+      .attic-label-overlay .attic-temp { font-weight: 700; }
 
       /* Top row */
       .top-row {
