@@ -1270,13 +1270,18 @@ class HouseTempCard extends HTMLElement {
             ${this._renderLegend()}
           </div>
           ${this._renderHeader(stats, outside)}
-          ${canvas}
+          <div class="house-scale-viewport" id="house-scale-viewport">
+            <div class="house-scale-inner" id="house-scale-inner">
+              ${canvas}
+            </div>
+          </div>
           ${this._renderFooter(stats)}
         </div>
       </ha-card>
     `;
 
     this._bindInteractions();
+    this._scheduleScaleHouse();
   }
 
   _bindInteractions() {
@@ -1287,6 +1292,81 @@ class HouseTempCard extends HTMLElement {
         if (entityId) this._fireMoreInfo(entityId);
       });
     });
+  }
+
+  _scheduleScaleHouse() {
+    // Scale the house to fit the available width (no horizontal scrollbars).
+    if (typeof requestAnimationFrame !== "function") return;
+    requestAnimationFrame(() => this._scaleHouse());
+  }
+
+  _scaleHouse() {
+    const viewport = this.shadowRoot?.getElementById("house-scale-viewport");
+    const inner = this.shadowRoot?.getElementById("house-scale-inner");
+    const canvas = inner?.querySelector(".house-canvas");
+    if (!viewport || !inner || !canvas) return;
+
+    // Reset to natural size for measurement.
+    inner.style.transform = "none";
+    inner.style.width = "max-content";
+    viewport.style.height = "auto";
+
+    const available = Math.floor(viewport.clientWidth || viewport.getBoundingClientRect().width || 0);
+    const naturalW = Math.ceil(canvas.offsetWidth || canvas.scrollWidth || 0);
+    const naturalH = Math.ceil(canvas.offsetHeight || canvas.scrollHeight || 0);
+    if (!available || !naturalW || !naturalH) return;
+
+    const scale = Math.min(1, available / naturalW);
+    const targetH = Math.ceil(naturalH * scale);
+
+    // Guard against feedback loops (viewport height changes trigger observer).
+    const prev = this._houseScaleState;
+    if (prev && prev.available === available && prev.naturalW === naturalW && prev.naturalH === naturalH && prev.scale === scale) {
+      viewport.style.height = `${targetH}px`;
+      inner.style.width = `${naturalW}px`;
+      inner.style.transform = `scale(${scale})`;
+      return;
+    }
+    this._houseScaleState = { available, naturalW, naturalH, scale };
+
+    inner.style.width = `${naturalW}px`;
+    inner.style.transform = `scale(${scale})`;
+    viewport.style.height = `${targetH}px`;
+
+    this._ensureHouseResizeObserver();
+  }
+
+  _ensureHouseResizeObserver() {
+    const viewport = this.shadowRoot?.getElementById("house-scale-viewport");
+    if (!viewport || typeof ResizeObserver === "undefined") return;
+    if (this._houseResizeObserver && this._houseResizeObservedEl === viewport) return;
+
+    if (this._houseResizeObserver) {
+      try { this._houseResizeObserver.disconnect(); } catch (_) {}
+    }
+    this._houseResizeObservedEl = viewport;
+    this._houseResizeObserver = new ResizeObserver((entries) => {
+      const entry = entries && entries[0];
+      const width = Math.floor(entry?.contentRect?.width || viewport.clientWidth || 0);
+      if (!width) return;
+      if (this._houseScaleLastWidth === width) return; // ignore height-only changes
+      this._houseScaleLastWidth = width;
+      if (this._houseScaleRaf) cancelAnimationFrame(this._houseScaleRaf);
+      this._houseScaleRaf = requestAnimationFrame(() => this._scaleHouse());
+    });
+    this._houseResizeObserver.observe(viewport);
+  }
+
+  disconnectedCallback() {
+    if (this._houseResizeObserver) {
+      try { this._houseResizeObserver.disconnect(); } catch (_) {}
+      this._houseResizeObserver = null;
+      this._houseResizeObservedEl = null;
+    }
+    if (this._houseScaleRaf) {
+      cancelAnimationFrame(this._houseScaleRaf);
+      this._houseScaleRaf = null;
+    }
   }
 
   _styles() {
@@ -1427,9 +1507,16 @@ class HouseTempCard extends HTMLElement {
       .house-canvas {
         padding: 8px 6px 10px;
         user-select: none;
-        overflow-x: auto;
-        overflow-y: hidden;
-        -webkit-overflow-scrolling: touch;
+        overflow: hidden;
+      }
+      .house-scale-viewport {
+        width: 100%;
+        overflow: hidden;
+        position: relative;
+      }
+      .house-scale-inner {
+        transform-origin: top left;
+        will-change: transform;
       }
       .upper-block {
         display: flex;
