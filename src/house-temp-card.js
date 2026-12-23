@@ -353,8 +353,8 @@ export class HouseTempCard extends HTMLElement {
     const rightUnits = showRight ? Math.max(showRightWing ? sumRoomSizes(this._config.rooms.right) : 0, basementRightUnits, 1) : 0;
     const upperUnits = showUpper ? sumRoomSizes(this._config.rooms.upper) : 0;
     const groundUnits = sumRoomSizes(this._config.rooms.ground);
-    // Shared center track keeps walls/roof/basement aligned. Use max for structure, but rooms don't grow (flex-grow:0).
-    const centerUnits = Math.max(upperUnits, groundUnits, basementMiddleUnits, 1);
+    // Ground/basement define the core track; upper floor is decoupled so it doesn't inflate the core.
+    const centerUnits = Math.max(groundUnits, basementMiddleUnits, 1);
 
     const cols = [];
     if (showLeft) cols.push(`minmax(min-content, ${leftUnits}fr)`);
@@ -367,35 +367,33 @@ export class HouseTempCard extends HTMLElement {
     const centerCol = col++;
     const rightCol = showRight ? col++ : 0;
 
-    return `
-      <div class="house-canvas">
-        <div class="house-grid align-end" style="${gridStyle}">
-          <!-- Roof row -->
-          ${showLeft ? `<div style="grid-column:${leftCol};"></div>` : ""}
-          <div style="grid-column:${centerCol};">
-            <div class="attic-wrap${atticClickable}"${atticEntityAttr}${atticTitle}>
-              <svg viewBox="0 0 280 84" class="roof-svg" preserveAspectRatio="none" aria-hidden="true">
-                <polygon points="140,6 276,82 4,82" fill="${atticStyle.bg}" stroke="${atticStyle.border}" stroke-width="2" stroke-linejoin="round"></polygon>
-                <polyline points="-6,86 140,4 286,86" fill="none" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></polyline>
-                <rect x="202" y="16" width="18" height="30" rx="2" fill="#1c1c1c" stroke="rgba(255,255,255,0.32)" stroke-width="2"></rect>
-              </svg>
-              <div class="attic-label">
-                <span class="attic-name">${escapeHtml(atticName)}</span>
-                <span class="attic-temp">${escapeHtml(atticTemp)}</span>
-              </div>
+    const upperBlock = `
+      <div class="upper-block">
+        <div class="upper-block-inner" style="width:max-content; min-width:min-content; max-width:100%;">
+          <div class="attic-wrap${atticClickable}"${atticEntityAttr}${atticTitle}>
+            <svg viewBox="0 0 280 84" class="roof-svg" preserveAspectRatio="none" aria-hidden="true">
+              <polygon points="140,6 276,82 4,82" fill="${atticStyle.bg}" stroke="${atticStyle.border}" stroke-width="2" stroke-linejoin="round"></polygon>
+              <polyline points="-6,86 140,4 286,86" fill="none" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></polyline>
+              <rect x="202" y="16" width="18" height="30" rx="2" fill="#1c1c1c" stroke="rgba(255,255,255,0.32)" stroke-width="2"></rect>
+            </svg>
+            <div class="attic-label">
+              <span class="attic-name">${escapeHtml(atticName)}</span>
+              <span class="attic-temp">${escapeHtml(atticTemp)}</span>
             </div>
           </div>
-          ${showRight ? `<div style="grid-column:${rightCol};"></div>` : ""}
-
-          <!-- 2nd floor -->
           ${showUpper ? `
-            ${showLeft ? `<div style="grid-column:${leftCol};"></div>` : ""}
-            <div class="house-shell border-top" style="grid-column:${centerCol};">
+            <div class="house-shell border-top">
               ${this._renderZoneGroup("upper", 70, "No 2nd floor rooms")}
             </div>
-            ${showRight ? `<div style="grid-column:${rightCol};"></div>` : ""}
           ` : ""}
+        </div>
+      </div>
+    `;
 
+    return `
+      <div class="house-canvas">
+        ${upperBlock}
+        <div class="house-grid align-end" style="${gridStyle}">
           <!-- 1st floor -->
           ${showLeft ? (showLeftWing ? `
             <div class="wing-col-left" style="grid-column:${leftCol};">
@@ -753,6 +751,9 @@ export class HouseTempCard extends HTMLElement {
         overflow: visible;
         width: max-content;
         max-width: none;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
       }
       .house-scale-viewport {
         width: 100%;
