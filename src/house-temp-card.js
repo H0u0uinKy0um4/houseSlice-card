@@ -560,9 +560,8 @@ export class HouseTempCard extends HTMLElement {
       </div>
     ` : "";
 
-    const stageMaxW = Math.min(820, Math.max(w, 540));
     return `
-      <div class="house-stage" style="aspect-ratio:${w} / ${h}; max-width:${stageMaxW}px;">
+      <div class="house-stage" style="aspect-ratio:${w} / ${h};">
         <svg class="house-geo" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMin meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           ${shellSvg}
           ${chimney}
@@ -776,14 +775,16 @@ export class HouseTempCard extends HTMLElement {
       }
       .room-tile .room-name {
         width: 100%;
-        font-size: clamp(9px, 1.45cqw, 12px);
+        font-size: clamp(9px, 1.35cqw, 12px);
         font-weight: 500;
         line-height: 1.2;
-        white-space: nowrap;
+        white-space: normal;
         overflow: hidden;
         text-overflow: ellipsis;
-        display: block;
-        -webkit-line-clamp: unset;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        word-break: break-word;
       }
       .room-tile .room-temp {
         width: 100%;

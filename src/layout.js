@@ -95,11 +95,11 @@ export function solveHouseLayout(config) {
 
   // Unit sizing (compact). This controls how much width a "size 1" room gets.
   // Every floor/wing/basement zone renders as a single horizontal row (never wraps into 2 rows).
-  const U = 56; // px per room-size unit
-  const MIN_TRACK = 180;
-  const MAX_TRACK = 660;
-  const SIDE_MIN = 110;
-  const SIDE_MAX = 260;
+  const U = 68; // px per room-size unit
+  const MIN_TRACK = 200;
+  const MAX_TRACK = 960;
+  const SIDE_MIN = 120;
+  const SIDE_MAX = 320;
   const OUTER_PAD = 10;
   const ROOF_H = 96;
   const WING_ROOF_H = 26;

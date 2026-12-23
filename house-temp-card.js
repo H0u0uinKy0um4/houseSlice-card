@@ -3,7 +3,7 @@
  * Source files live in ./src/ — run `npm run build` after editing.
  */
 /* --- src/constants.js --- */
-const CARD_VERSION = "1.0.4";
+const CARD_VERSION = "1.0.5";
 const CARD_BUILD_DATE = "2026-12-23";
 
 const CARD_TAG = "house-temp-card";
@@ -497,11 +497,11 @@ function solveHouseLayout(config) {
 
   // Unit sizing (compact). This controls how much width a "size 1" room gets.
   // Every floor/wing/basement zone renders as a single horizontal row (never wraps into 2 rows).
-  const U = 56; // px per room-size unit
-  const MIN_TRACK = 180;
-  const MAX_TRACK = 660;
-  const SIDE_MIN = 110;
-  const SIDE_MAX = 260;
+  const U = 68; // px per room-size unit
+  const MIN_TRACK = 200;
+  const MAX_TRACK = 960;
+  const SIDE_MIN = 120;
+  const SIDE_MAX = 320;
   const OUTER_PAD = 10;
   const ROOF_H = 96;
   const WING_ROOF_H = 26;
@@ -1672,9 +1672,8 @@ class HouseTempCard extends HTMLElement {
       </div>
     ` : "";
 
-    const stageMaxW = Math.min(820, Math.max(w, 540));
     return `
-      <div class="house-stage" style="aspect-ratio:${w} / ${h}; max-width:${stageMaxW}px;">
+      <div class="house-stage" style="aspect-ratio:${w} / ${h};">
         <svg class="house-geo" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMin meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           ${shellSvg}
           ${chimney}
@@ -1888,14 +1887,16 @@ class HouseTempCard extends HTMLElement {
       }
       .room-tile .room-name {
         width: 100%;
-        font-size: clamp(9px, 1.45cqw, 12px);
+        font-size: clamp(9px, 1.35cqw, 12px);
         font-weight: 500;
         line-height: 1.2;
-        white-space: nowrap;
+        white-space: normal;
         overflow: hidden;
         text-overflow: ellipsis;
-        display: block;
-        -webkit-line-clamp: unset;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        word-break: break-word;
       }
       .room-tile .room-temp {
         width: 100%;
