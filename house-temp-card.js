@@ -1313,11 +1313,13 @@ class HouseTempCard extends HTMLElement {
     // Reset to natural size for measurement.
     inner.style.transform = "none";
     inner.style.width = "max-content";
+    inner.style.height = "auto";
     viewport.style.height = "auto";
 
     const available = Math.floor(viewport.clientWidth || viewport.getBoundingClientRect().width || 0);
-    const naturalW = Math.ceil(canvas.offsetWidth || canvas.scrollWidth || 0);
-    const naturalH = Math.ceil(canvas.offsetHeight || canvas.scrollHeight || 0);
+    // Measure the real content width. inner is max-content so scrollWidth is stable.
+    const naturalW = Math.ceil(Math.max(inner.scrollWidth, canvas.scrollWidth, canvas.offsetWidth, 0));
+    const naturalH = Math.ceil(Math.max(inner.scrollHeight, canvas.scrollHeight, canvas.offsetHeight, 0));
     if (!available || !naturalW || !naturalH) return;
 
     const scale = Math.min(1, available / naturalW);
@@ -1326,14 +1328,33 @@ class HouseTempCard extends HTMLElement {
     // Guard against feedback loops (viewport height changes trigger observer).
     const prev = this._houseScaleState;
     if (prev && prev.available === available && prev.naturalW === naturalW && prev.naturalH === naturalH && prev.scale === scale) {
-      viewport.style.height = `${targetH}px`;
-      inner.style.width = `${naturalW}px`;
-      inner.style.transform = `scale(${scale})`;
+      if (scale >= 1) {
+        inner.style.transform = "none";
+        inner.style.width = "max-content";
+        inner.style.height = "auto";
+        viewport.style.height = "auto";
+      } else {
+        inner.style.width = `${naturalW}px`;
+        inner.style.height = `${naturalH}px`;
+        inner.style.transform = `scale(${scale})`;
+        viewport.style.height = `${targetH}px`;
+      }
       return;
     }
     this._houseScaleState = { available, naturalW, naturalH, scale };
 
+    if (scale >= 1) {
+      // Fits naturally: no scaling, no forced empty space.
+      inner.style.transform = "none";
+      inner.style.width = "max-content";
+      inner.style.height = "auto";
+      viewport.style.height = "auto";
+      this._ensureHouseResizeObserver();
+      return;
+    }
+
     inner.style.width = `${naturalW}px`;
+    inner.style.height = `${naturalH}px`;
     inner.style.transform = `scale(${scale})`;
     viewport.style.height = `${targetH}px`;
 
@@ -1513,7 +1534,9 @@ class HouseTempCard extends HTMLElement {
       .house-canvas {
         padding: 8px 6px 10px;
         user-select: none;
-        overflow: hidden;
+        overflow: visible;
+        width: max-content;
+        max-width: none;
       }
       .house-scale-viewport {
         width: 100%;
