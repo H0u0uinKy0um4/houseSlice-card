@@ -11,6 +11,7 @@ import {
   getEntityDisplay,
   isZoneEnabled,
 } from "../src/utils.js";
+import { solveHouseLayout } from "../src/layout.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -62,6 +63,52 @@ assert.equal(stats.maxRoom.name, "C");
 const statsEmpty = computeStats([{ name: "X", value: null }]);
 assert.equal(statsEmpty.avg, null);
 assert.equal(statsEmpty.count, 0);
+
+// --- Layout solver tests ---
+const sevenRoomUpperCfg = normalizeConfig({
+  structure: { left_wing: false, right_wing: true, upper_floor: true, basement: true },
+  rooms: {
+    upper: [
+      { name: "Master Bed", entity: "" },
+      { name: "Bathroom", entity: "" },
+      { name: "Kids Room", entity: "" },
+      { name: "Puda", entity: "" },
+      { name: "Hala", entity: "" },
+      { name: "Loznice", entity: "" },
+      { name: "New 2nd Floor", entity: "" },
+    ],
+    ground: [
+      { name: "Chodba", entity: "" },
+      { name: "Sednicka", entity: "" },
+      { name: "Spizirna", entity: "" },
+      { name: "Skladek", entity: "" },
+    ],
+    right: [{ name: "Side Garage", entity: "" }],
+  },
+});
+const layoutModel = solveHouseLayout(sevenRoomUpperCfg);
+const upperTiles = layoutModel.rooms.filter((r) => r.zone === "upper");
+assert.equal(upperTiles.length, 7);
+// All 7 rooms on 2nd floor must share the exact same y (1 single row, never 2 rows)
+assert.ok(upperTiles.every((r) => r.y === upperTiles[0].y));
+// Rooms must be strictly left-to-right without overlapping
+for (let i = 1; i < upperTiles.length; i++) {
+  assert.ok(upperTiles[i].x > upperTiles[i - 1].x);
+}
+// No dead vertical gap between 2nd floor and 1st floor
+const upperShell = layoutModel.shells.find((s) => s.id === "upper");
+const groundShell = layoutModel.shells.find((s) => s.id === "ground");
+assert.equal(upperShell.y + upperShell.h, groundShell.y);
+
+// Layout without upper floor and with both wings
+const oneStoryModel = solveHouseLayout(
+  normalizeConfig({
+    structure: { left_wing: true, right_wing: true, upper_floor: false, basement: false },
+  })
+);
+assert.ok(oneStoryModel.shells.find((s) => s.id === "left"));
+assert.ok(oneStoryModel.shells.find((s) => s.id === "right"));
+assert.equal(oneStoryModel.shells.find((s) => s.id === "upper"), undefined);
 
 // --- Bundle/integration test ---
 function makeEl(tag = "div") {

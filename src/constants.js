@@ -1,4 +1,5 @@
-export const CARD_VERSION = "1.0.0";
+export const CARD_VERSION = "1.0.1";
+export const CARD_BUILD_DATE = "2026-12-23";
 
 export const CARD_TAG = "house-temp-card";
 export const EDITOR_TAG = "house-temp-card-editor";

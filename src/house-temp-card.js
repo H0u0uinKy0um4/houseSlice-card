@@ -564,8 +564,9 @@ export class HouseTempCard extends HTMLElement {
       </div>
     ` : "";
 
+    const stageMaxW = Math.min(820, Math.max(w, 540));
     return `
-      <div class="house-stage" style="aspect-ratio:${w} / ${h};">
+      <div class="house-stage" style="aspect-ratio:${w} / ${h}; max-width:${stageMaxW}px;">
         <svg class="house-geo" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMin meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           ${shellSvg}
           ${roofSvg}
@@ -758,23 +759,49 @@ export class HouseTempCard extends HTMLElement {
 
       /* New SVG + HTML overlay layout */
       .house-viewport { width: 100%; overflow: hidden; }
-      .house-stage { position: relative; width: 100%; max-width: 100%; margin: 0 auto; }
+      .house-stage {
+        position: relative;
+        width: 100%;
+        max-width: 100%;
+        margin: 0 auto;
+        container-type: inline-size;
+      }
       .house-geo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
       .house-overlay { position: absolute; inset: 0; }
       .room-tile {
         position: absolute;
         box-sizing: border-box;
         border: 1px solid rgba(255,255,255,0.16);
-        border-radius: 3px;
-        padding: 6px 8px 5px;
+        border-radius: 6px;
+        padding: clamp(3px, 0.7cqw, 7px) clamp(4px, 0.9cqw, 9px);
         display: flex;
         flex-direction: column;
-        justify-content: center;
+        justify-content: space-between;
         align-items: flex-start;
         gap: 2px;
         overflow: hidden;
         min-width: 0;
         transition: filter 120ms ease, box-shadow 120ms ease;
+      }
+      .room-tile .room-name {
+        width: 100%;
+        font-size: clamp(9px, 1.45cqw, 12px);
+        font-weight: 500;
+        line-height: 1.2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        display: block;
+        -webkit-line-clamp: unset;
+      }
+      .room-tile .room-temp {
+        width: 100%;
+        font-size: clamp(11px, 2.1cqw, 16px);
+        font-weight: 700;
+        line-height: 1.15;
+      }
+      .room-tile .room-temp.is-missing {
+        font-size: clamp(9px, 1.4cqw, 11px);
       }
       .room-tile.clickable { cursor: pointer; }
       .room-tile.clickable:hover {
@@ -787,11 +814,13 @@ export class HouseTempCard extends HTMLElement {
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 10px;
+        gap: clamp(4px, 1cqw, 10px);
         pointer-events: none;
         color: #fff;
         text-shadow: 0 1px 6px rgba(0,0,0,0.75);
-        font-size: 13px;
+        font-size: clamp(10px, 1.7cqw, 14px);
+        padding: 0 8px;
+        box-sizing: border-box;
       }
       .attic-label-overlay.clickable { pointer-events: auto; cursor: pointer; }
       .attic-label-overlay .attic-name { font-weight: 600; color: rgba(255,255,255,0.95); }

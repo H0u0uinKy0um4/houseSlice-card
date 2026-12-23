@@ -1,4 +1,4 @@
-import { CARD_TAG, CARD_VERSION, EDITOR_TAG } from "./constants.js";
+import { CARD_BUILD_DATE, CARD_TAG, CARD_VERSION, EDITOR_TAG } from "./constants.js";
 import { HouseTempCard } from "./house-temp-card.js";
 import { HouseTempCardEditor } from "./house-temp-card-editor.js";
 
@@ -21,7 +21,7 @@ if (!window.customCards.some((card) => card.type === CARD_TAG)) {
 }
 
 console.info(
-  `%c HOUSE-TEMP-CARD %c v${CARD_VERSION} `,
+  `%c HOUSE-TEMP-CARD %c v${CARD_VERSION} (${CARD_BUILD_DATE}) `,
   "color: #0b0f14; background: #7dd3fc; font-weight: 700; padding: 2px 6px; border-radius: 4px 0 0 4px;",
   "color: #e1e1e1; background: #1c1c1c; font-weight: 600; padding: 2px 6px; border-radius: 0 4px 4px 0;"
 );

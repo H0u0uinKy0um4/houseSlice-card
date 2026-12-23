@@ -3,7 +3,8 @@
  * Source files live in ./src/ — run `npm run build` after editing.
  */
 /* --- src/constants.js --- */
-const CARD_VERSION = "1.0.0";
+const CARD_VERSION = "1.0.1";
+const CARD_BUILD_DATE = "2026-12-23";
 
 const CARD_TAG = "house-temp-card";
 const EDITOR_TAG = "house-temp-card-editor";
@@ -495,48 +496,32 @@ function solveHouseLayout(config) {
   const bRight = basementSlots.right || [];
 
   // Unit sizing (compact). This controls how much width a "size 1" room gets.
-  const U = 54; // px per room-size unit
-  const MIN_TRACK = 170;
-  const MAX_TRACK = 620;
-  const SIDE_MIN = 120;
-  const SIDE_MAX = 280;
+  // Every floor/wing/basement zone renders as a single horizontal row (never wraps into 2 rows).
+  const U = 56; // px per room-size unit
+  const MIN_TRACK = 180;
+  const MAX_TRACK = 660;
+  const SIDE_MIN = 110;
+  const SIDE_MAX = 260;
   const OUTER_PAD = 10;
-  const ROOF_H = 86;
+  const ROOF_H = 78;
   const WING_ROOF_H = 22;
 
-  const maxUnitsPerRowMid = 6;
-  const maxUnitsPerRowSide = 3;
-  const maxUnitsPerRowBasement = 6;
-
-  function rowCount(rooms, maxUnitsPerRow) {
-    return splitRows(rooms, maxUnitsPerRow).length;
-  }
-  const upperRows = showUpper ? rowCount(upperRooms, maxUnitsPerRowMid) : 0;
-  const groundRows = rowCount(groundRooms, maxUnitsPerRowMid);
-  const leftRows = showLeftWing ? rowCount(leftRooms, maxUnitsPerRowSide) : 0;
-  const rightRows = showRightWing ? rowCount(rightRooms, maxUnitsPerRowSide) : 0;
-  const bMidRooms = bMid.length ? bMid : (basementFull ? [] : []);
-  const bLeftRows = hasBasementLeft ? rowCount(bLeft, 3) : 0;
-  const bMidRows = (hasBasementMiddle && bMidRooms.length) ? rowCount(bMidRooms, maxUnitsPerRowBasement) : (basementFull ? 1 : 0);
-  const bRightRows = hasBasementRight ? rowCount(bRight, 3) : 0;
-
-  const UPPER_H = showUpper ? Math.max(72, upperRows * 42 + 10) : 0;
-  const GROUND_H = Math.max(72, groundRows * 42 + 10);
-  const WING_H = Math.max(72, Math.max(leftRows, rightRows, 1) * 42 + 10);
-  const BASEMENT_H = showBasement ? Math.max(62, Math.max(bLeftRows, bMidRows, bRightRows, 1) * 38 + 10) : 0;
+  const UPPER_H = showUpper ? 66 : 0;
+  const GROUND_H = 68;
+  const WING_H = 68;
+  const BASEMENT_H = showBasement ? 58 : 0;
 
   const leftUnits = showLeft ? Math.max(showLeftWing ? totalUnits(leftRooms) : 0, hasBasementLeft ? totalUnits(bLeft) : 0, 1) : 0;
   const rightUnits = showRight ? Math.max(showRightWing ? totalUnits(rightRooms) : 0, hasBasementRight ? totalUnits(bRight) : 0, 1) : 0;
 
-  // Fit each mid row independently (prevents dead space), but use same track width for aligned core.
+  // Fit mid track to the widest core floor (upper, ground, or middle basement) so no floor wraps.
   const upperFit = showUpper ? clampNum(totalUnits(upperRooms) * U, MIN_TRACK, MAX_TRACK) : MIN_TRACK;
   const groundFit = clampNum(totalUnits(groundRooms) * U, MIN_TRACK, MAX_TRACK);
-  const basementFit = hasBasementMiddle ? clampNum(totalUnits(bMid.length ? bMid : [{size:1}]) * U, MIN_TRACK, MAX_TRACK) : MIN_TRACK;
-  // Core track based on ground/basement to avoid dead voids; upper wraps if needed.
-  const midW = clampNum(Math.max(groundFit, basementFit, MIN_TRACK), MIN_TRACK, MAX_TRACK);
+  const basementFit = hasBasementMiddle ? clampNum(totalUnits(bMid.length ? bMid : [{ size: 1 }]) * U, MIN_TRACK, MAX_TRACK) : MIN_TRACK;
+  const midW = clampNum(Math.max(upperFit, groundFit, basementFit, MIN_TRACK), MIN_TRACK, MAX_TRACK);
 
-  const leftW = showLeft ? clamp(leftUnits * U, SIDE_MIN, SIDE_MAX) : 0;
-  const rightW = showRight ? clamp(rightUnits * U, SIDE_MIN, SIDE_MAX) : 0;
+  const leftW = showLeft ? clampNum(leftUnits * U, SIDE_MIN, SIDE_MAX) : 0;
+  const rightW = showRight ? clampNum(rightUnits * U, SIDE_MIN, SIDE_MAX) : 0;
 
   const totalW = OUTER_PAD * 2 + leftW + midW + rightW;
   const leftX = OUTER_PAD;
@@ -549,13 +534,11 @@ function solveHouseLayout(config) {
   y += ROOF_H;
 
   const upperY = y;
-  const upperH = showUpper ? UPPER_H : 0;
+  const upperH = UPPER_H;
   y += upperH;
 
-  const wingRoofY = y;
   const wingRoofH = (showLeftWing || showRightWing) ? WING_ROOF_H : 0;
-  y += wingRoofH;
-
+  // Ground floor sits directly beneath upper floor (no vertical gap for wing roofs).
   const groundY = y;
   const groundH = GROUND_H;
   const wingH = (showLeftWing || showRightWing) ? WING_H : 0;
@@ -563,7 +546,7 @@ function solveHouseLayout(config) {
   y += mainBandH;
 
   const basementY = y;
-  const basementH = showBasement ? BASEMENT_H : 0;
+  const basementH = BASEMENT_H;
   y += basementH;
 
   const totalH = y + 10;
@@ -601,16 +584,16 @@ function solveHouseLayout(config) {
   }
 
   // Wings / ground
+  const wingInnerHighY = groundY - WING_ROOF_H;
   if (showLeftWing) {
     shells.push({ id: "left", zone: "left", kind: "wing-left", x: leftX, y: groundY, w: leftW, h: WING_H });
-    const innerHighY = showUpper ? (upperY + upperH) : (groundY - Math.max(10, wingRoofH - 2));
     roofs.push({
       id: "left-lean",
       type: "polygon",
       points: [
-        [leftX, groundY],      // outer top (flush with wing outer wall)
-        [midX, innerHighY],    // inner high point at core wall
-        [midX, groundY],       // inner bottom
+        [leftX, groundY],         // outer top (flush with wing outer wall)
+        [midX, wingInnerHighY],   // inner high point at core wall
+        [midX, groundY],          // inner bottom
       ],
     });
     roofs.push({
@@ -618,7 +601,7 @@ function solveHouseLayout(config) {
       type: "polyline",
       points: [
         [leftX, groundY],
-        [midX, innerHighY],
+        [midX, wingInnerHighY],
       ],
     });
   }
@@ -630,21 +613,20 @@ function solveHouseLayout(config) {
 
   if (showRightWing) {
     shells.push({ id: "right", zone: "right", kind: "wing-right", x: rightX, y: groundY, w: rightW, h: WING_H });
-    const innerHighY = showUpper ? (upperY + upperH) : (groundY - Math.max(10, wingRoofH - 2));
     roofs.push({
       id: "right-lean",
       type: "polygon",
       points: [
-        [midX + midW, innerHighY],          // inner high point at core wall
-        [rightX + rightW, groundY],         // outer top (flush)
-        [midX + midW, groundY],             // inner bottom
+        [midX + midW, wingInnerHighY],  // inner high point at core wall
+        [rightX + rightW, groundY],     // outer top (flush)
+        [midX + midW, groundY],         // inner bottom
       ],
     });
     roofs.push({
       id: "right-lean-cap",
       type: "polyline",
       points: [
-        [midX + midW, innerHighY],
+        [midX + midW, wingInnerHighY],
         [rightX + rightW, groundY],
       ],
     });
@@ -686,57 +668,53 @@ function solveHouseLayout(config) {
     });
   }
 
-  // We need stable mapping by original index; easier to use index-based layout.
-  function pushZoneRoomsByIndex(zone, zoneRoomsList, shell, maxUnits) {
-    if (!shell) return;
-    const rows = splitRows(zoneRoomsList, maxUnits);
+  // Always lay out each zone in a single horizontal row (never 2 rows per floor).
+  function pushZoneRoomsByIndex(zone, zoneRoomsList, shell) {
+    if (!shell || !Array.isArray(zoneRoomsList) || zoneRoomsList.length === 0) return;
     const innerX = shell.x + 5;
     const innerY = shell.y + 5;
     const innerW = Math.max(20, shell.w - 10);
     const innerH = Math.max(20, shell.h - 10);
-    const gap = 3;
-    const rowH = (innerH - gap * (rows.length - 1)) / rows.length;
-    let globalIndex = 0;
-    rows.forEach((rowRooms, rowIndex) => {
-      const unitsTotal = totalUnits(rowRooms);
-      let cursorX = innerX;
-      rowRooms.forEach((room, idxInRow) => {
-        const size = Math.max(1, Number(room?.size) || 1);
-        const isLast = idxInRow === rowRooms.length - 1;
-        const cellW = isLast ? (innerX + innerW - cursorX) : (innerW * (size / unitsTotal));
-        // find original index
-        let originalIndex = globalIndex;
-        // globalIndex maps in order
-        rooms.push({
-          zone,
-          index: originalIndex,
-          name: room?.name || "",
-          entity: room?.entity || "",
-          size,
-          x: cursorX,
-          y: innerY + rowIndex * (rowH + gap),
-          w: Math.max(20, cellW - gap),
-          h: rowH,
-        });
-        cursorX += cellW;
-        globalIndex++;
+    const gap = 4;
+    const totalGap = gap * Math.max(0, zoneRoomsList.length - 1);
+    const availW = Math.max(12 * zoneRoomsList.length, innerW - totalGap);
+    const unitsTotal = totalUnits(zoneRoomsList);
+    let cursorX = innerX;
+
+    zoneRoomsList.forEach((room, idx) => {
+      const size = Math.max(1, Number(room?.size) || 1);
+      const isLast = idx === zoneRoomsList.length - 1;
+      const tileW = isLast
+        ? Math.max(12, innerX + innerW - cursorX)
+        : Math.max(12, availW * (size / unitsTotal));
+      rooms.push({
+        zone,
+        index: idx,
+        name: room?.name || "",
+        entity: room?.entity || "",
+        size,
+        x: cursorX,
+        y: innerY,
+        w: tileW,
+        h: innerH,
       });
+      cursorX += tileW + gap;
     });
   }
 
   // Attic is a single room rendered in roof; no tile cell.
 
   const shellById = Object.fromEntries(shells.map((s) => [s.id, s]));
-  if (showUpper) pushZoneRoomsByIndex("upper", upperRooms, shellById.upper, 6);
-  pushZoneRoomsByIndex("ground", groundRooms, shellById.ground, 6);
-  if (showLeftWing) pushZoneRoomsByIndex("left", leftRooms, shellById.left, 3);
-  if (showRightWing) pushZoneRoomsByIndex("right", rightRooms, shellById.right, 3);
+  if (showUpper) pushZoneRoomsByIndex("upper", upperRooms, shellById.upper);
+  pushZoneRoomsByIndex("ground", groundRooms, shellById.ground);
+  if (showLeftWing) pushZoneRoomsByIndex("left", leftRooms, shellById.left);
+  if (showRightWing) pushZoneRoomsByIndex("right", rightRooms, shellById.right);
   if (showBasement) {
-    if (basementFull) pushZoneRoomsByIndex("basement", bMid, shellById["basement-full"], 8);
+    if (basementFull) pushZoneRoomsByIndex("basement", bMid, shellById["basement-full"]);
     else {
-      if (shellById["basement-left"]) pushZoneRoomsByIndex("basement_left", bLeft, shellById["basement-left"], 3);
-      if (shellById["basement-mid"]) pushZoneRoomsByIndex("basement", bMid, shellById["basement-mid"], 6);
-      if (shellById["basement-right"]) pushZoneRoomsByIndex("basement_right", bRight, shellById["basement-right"], 3);
+      if (shellById["basement-left"]) pushZoneRoomsByIndex("basement_left", bLeft, shellById["basement-left"]);
+      if (shellById["basement-mid"]) pushZoneRoomsByIndex("basement", bMid, shellById["basement-mid"]);
+      if (shellById["basement-right"]) pushZoneRoomsByIndex("basement_right", bRight, shellById["basement-right"]);
     }
   }
 
@@ -1698,8 +1676,9 @@ class HouseTempCard extends HTMLElement {
       </div>
     ` : "";
 
+    const stageMaxW = Math.min(820, Math.max(w, 540));
     return `
-      <div class="house-stage" style="aspect-ratio:${w} / ${h};">
+      <div class="house-stage" style="aspect-ratio:${w} / ${h}; max-width:${stageMaxW}px;">
         <svg class="house-geo" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMin meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           ${shellSvg}
           ${roofSvg}
@@ -1892,23 +1871,49 @@ class HouseTempCard extends HTMLElement {
 
       /* New SVG + HTML overlay layout */
       .house-viewport { width: 100%; overflow: hidden; }
-      .house-stage { position: relative; width: 100%; max-width: 100%; margin: 0 auto; }
+      .house-stage {
+        position: relative;
+        width: 100%;
+        max-width: 100%;
+        margin: 0 auto;
+        container-type: inline-size;
+      }
       .house-geo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
       .house-overlay { position: absolute; inset: 0; }
       .room-tile {
         position: absolute;
         box-sizing: border-box;
         border: 1px solid rgba(255,255,255,0.16);
-        border-radius: 3px;
-        padding: 6px 8px 5px;
+        border-radius: 6px;
+        padding: clamp(3px, 0.7cqw, 7px) clamp(4px, 0.9cqw, 9px);
         display: flex;
         flex-direction: column;
-        justify-content: center;
+        justify-content: space-between;
         align-items: flex-start;
         gap: 2px;
         overflow: hidden;
         min-width: 0;
         transition: filter 120ms ease, box-shadow 120ms ease;
+      }
+      .room-tile .room-name {
+        width: 100%;
+        font-size: clamp(9px, 1.45cqw, 12px);
+        font-weight: 500;
+        line-height: 1.2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        display: block;
+        -webkit-line-clamp: unset;
+      }
+      .room-tile .room-temp {
+        width: 100%;
+        font-size: clamp(11px, 2.1cqw, 16px);
+        font-weight: 700;
+        line-height: 1.15;
+      }
+      .room-tile .room-temp.is-missing {
+        font-size: clamp(9px, 1.4cqw, 11px);
       }
       .room-tile.clickable { cursor: pointer; }
       .room-tile.clickable:hover {
@@ -1921,11 +1926,13 @@ class HouseTempCard extends HTMLElement {
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 10px;
+        gap: clamp(4px, 1cqw, 10px);
         pointer-events: none;
         color: #fff;
         text-shadow: 0 1px 6px rgba(0,0,0,0.75);
-        font-size: 13px;
+        font-size: clamp(10px, 1.7cqw, 14px);
+        padding: 0 8px;
+        box-sizing: border-box;
       }
       .attic-label-overlay.clickable { pointer-events: auto; cursor: pointer; }
       .attic-label-overlay .attic-name { font-weight: 600; color: rgba(255,255,255,0.95); }
@@ -2921,7 +2928,7 @@ if (!window.customCards.some((card) => card.type === CARD_TAG)) {
 }
 
 console.info(
-  `%c HOUSE-TEMP-CARD %c v${CARD_VERSION} `,
+  `%c HOUSE-TEMP-CARD %c v${CARD_VERSION} (${CARD_BUILD_DATE}) `,
   "color: #0b0f14; background: #7dd3fc; font-weight: 700; padding: 2px 6px; border-radius: 4px 0 0 4px;",
   "color: #e1e1e1; background: #1c1c1c; font-weight: 600; padding: 2px 6px; border-radius: 0 4px 4px 0;"
 );
