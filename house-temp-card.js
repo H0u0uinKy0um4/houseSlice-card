@@ -3,7 +3,7 @@
  * Source files live in ./src/ — run `npm run build` after editing.
  */
 /* --- src/constants.js --- */
-const CARD_VERSION = "1.0.1";
+const CARD_VERSION = "1.0.2";
 const CARD_BUILD_DATE = "2026-12-23";
 
 const CARD_TAG = "house-temp-card";
@@ -1281,39 +1281,26 @@ class HouseTempCard extends HTMLElement {
     `;
   }
 
-  _renderHeader(stats, outside) {
+  _renderHeader(outside) {
     const title = this._config.title || "House Thermal Profile";
-    const preset = LAYOUT_PRESETS[this._config.layout];
-    const subtitle = this._config.subtitle || (preset ? preset.subtitle : "House cross-section");
-    const activeCount = stats.count;
-    const subtitleText = `${subtitle} · ${activeCount} sensor${activeCount === 1 ? "" : "s"}`;
 
-    const outsideBadge = (this._config.outside_entity || outside.display !== "—")
+    const outsideBadge = this._config.outside_entity
       ? `
-        <div class="badge ${this._config.outside_entity ? "clickable" : ""}" id="outside-badge" ${this._config.outside_entity ? `data-entity="${escapeHtml(this._config.outside_entity)}" title="${escapeHtml(this._config.outside_entity)}"` : ""}>
+        <div class="badge clickable" id="outside-badge" data-entity="${escapeHtml(this._config.outside_entity)}" title="${escapeHtml(this._config.outside_entity)}">
           <div class="badge-label">Outside</div>
           <div class="badge-value badge-value-outside">${escapeHtml(outside.display)}</div>
         </div>
       `
       : "";
 
-    const avgDisplay = stats.avg === null ? "—" : formatTemp(stats.avg, this._config.temperature_unit || outside.unit || "°C");
-    const avgBadge = `
-      <div class="badge">
-        <div class="badge-label">Avg inside</div>
-        <div class="badge-value badge-value-avg">${escapeHtml(avgDisplay)}</div>
-      </div>
-    `;
-
     return `
       <div class="card-header">
         <div class="title-block">
           <div class="card-title">${escapeHtml(title)}</div>
-          <div class="card-subtitle">${escapeHtml(subtitleText)}</div>
         </div>
-        <div class="badges">
+        <div class="header-right">
+          ${this._renderLegend()}
           ${outsideBadge}
-          ${avgBadge}
         </div>
       </div>
     `;
@@ -1712,15 +1699,10 @@ class HouseTempCard extends HTMLElement {
       <style>${this._styles()}</style>
       <ha-card>
         <div class="card-inner">
-          <div class="top-row">
-            <div class="chip">2D House Thermal Slice</div>
-            ${this._renderLegend()}
-          </div>
-          ${this._renderHeader(stats, outside)}
+          ${this._renderHeader(outside)}
           <div class="house-viewport">
             ${canvas}
           </div>
-          ${this._renderFooter(stats)}
         </div>
       </ha-card>
     `;
@@ -1990,10 +1972,17 @@ class HouseTempCard extends HTMLElement {
       /* Header */
       .card-header {
         display: flex;
-        align-items: flex-start;
+        align-items: center;
         justify-content: space-between;
-        gap: 16px;
-        margin-bottom: 16px;
+        gap: 12px;
+        margin-bottom: 12px;
+        flex-wrap: wrap;
+      }
+      .header-right {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
       }
       .title-block { min-width: 0; }
       .card-title {

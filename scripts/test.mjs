@@ -241,8 +241,9 @@ card.shadowRoot.querySelectorAll = () => [];
 card.shadowRoot.getElementById = () => null;
 card.setConfig(stub);
 assert.ok(card.shadowRoot.innerHTML.includes("House Thermal Profile"));
-assert.ok(card.shadowRoot.innerHTML.includes("Avg inside"));
 assert.ok(card.shadowRoot.innerHTML.includes("Living Room"));
+assert.equal(card.shadowRoot.innerHTML.includes("Avg inside"), false);
+assert.equal(card.shadowRoot.innerHTML.includes("Coldest:"), false);
 // Outside badge is optional; hidden when no outside entity is configured.
 assert.equal(card.shadowRoot.innerHTML.includes("Outside"), false);
 
