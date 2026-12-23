@@ -397,8 +397,9 @@ export class HouseTempCard extends HTMLElement {
           <!-- 1st floor -->
           ${showLeft ? (showLeftWing ? `
             <div class="wing-col-left" style="grid-column:${leftCol};">
-              <svg viewBox="0 0 100 22" class="wing-roof-svg" preserveAspectRatio="none" aria-hidden="true">
-                <line x1="-4" y1="21" x2="100" y2="3" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></line>
+              <svg viewBox="0 0 100 24" class="wing-roof-svg" preserveAspectRatio="none" aria-hidden="true">
+                <polygon points="0,24 100,4 100,24" fill="rgba(255,255,255,0.04)" stroke="none"></polygon>
+                <line x1="0" y1="24" x2="100" y2="4" stroke="rgba(255,255,255,0.38)" stroke-width="3" stroke-linecap="square"></line>
               </svg>
               <div class="wing-shell border-left border-top border-bottom-thick">
                 ${this._renderZoneGroup("left", 72, "No left wing rooms")}
@@ -413,7 +414,8 @@ export class HouseTempCard extends HTMLElement {
           ${showRight ? (showRightWing ? `
             <div class="wing-col-right" style="grid-column:${rightCol};">
               <svg viewBox="0 0 120 26" class="wing-roof-svg" preserveAspectRatio="none" aria-hidden="true">
-                <line x1="0" y1="3" x2="125" y2="25" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></line>
+                <polygon points="0,4 120,26 0,26" fill="rgba(255,255,255,0.04)" stroke="none"></polygon>
+                <line x1="0" y1="4" x2="120" y2="26" stroke="rgba(255,255,255,0.38)" stroke-width="3" stroke-linecap="square"></line>
               </svg>
               <div class="wing-shell border-right border-top border-bottom-thick">
                 ${this._renderZoneGroup("right", 72, "No right wing rooms")}
