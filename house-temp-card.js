@@ -1297,7 +1297,11 @@ class HouseTempCard extends HTMLElement {
   _scheduleScaleHouse() {
     // Scale the house to fit the available width (no horizontal scrollbars).
     if (typeof requestAnimationFrame !== "function") return;
-    requestAnimationFrame(() => this._scaleHouse());
+    requestAnimationFrame(() => {
+      this._scaleHouse();
+      // Second pass after layout settles (fonts/HA panel sizing).
+      setTimeout(() => this._scaleHouse(), 60);
+    });
   }
 
   _scaleHouse() {
@@ -1396,6 +1400,8 @@ class HouseTempCard extends HTMLElement {
       .card-inner {
         padding: 18px 20px 16px;
         box-sizing: border-box;
+        overflow-x: clip;
+        overflow-y: visible;
       }
 
       /* Top row */
@@ -1511,10 +1517,13 @@ class HouseTempCard extends HTMLElement {
       }
       .house-scale-viewport {
         width: 100%;
-        overflow: hidden;
+        overflow-x: clip;
+        overflow-y: hidden;
         position: relative;
       }
       .house-scale-inner {
+        display: block;
+        width: max-content;
         transform-origin: top left;
         will-change: transform;
       }
