@@ -1,6 +1,6 @@
 import { getBasementSlots, sumRoomSizes } from "./utils.js";
 
-function clamp(n, min, max) {
+function clampNum(n, min, max) {
   return Math.min(max, Math.max(min, n));
 }
 
@@ -128,11 +128,11 @@ export function solveHouseLayout(config) {
   const rightUnits = showRight ? Math.max(showRightWing ? totalUnits(rightRooms) : 0, hasBasementRight ? totalUnits(bRight) : 0, 1) : 0;
 
   // Fit each mid row independently (prevents dead space), but use same track width for aligned core.
-  const upperFit = showUpper ? clamp(totalUnits(upperRooms) * U, MIN_TRACK, MAX_TRACK) : MIN_TRACK;
-  const groundFit = clamp(totalUnits(groundRooms) * U, MIN_TRACK, MAX_TRACK);
-  const basementFit = hasBasementMiddle ? clamp(totalUnits(bMid.length ? bMid : [{size:1}]) * U, MIN_TRACK, MAX_TRACK) : MIN_TRACK;
+  const upperFit = showUpper ? clampNum(totalUnits(upperRooms) * U, MIN_TRACK, MAX_TRACK) : MIN_TRACK;
+  const groundFit = clampNum(totalUnits(groundRooms) * U, MIN_TRACK, MAX_TRACK);
+  const basementFit = hasBasementMiddle ? clampNum(totalUnits(bMid.length ? bMid : [{size:1}]) * U, MIN_TRACK, MAX_TRACK) : MIN_TRACK;
   // Core track based on ground/basement to avoid dead voids; upper wraps if needed.
-  const midW = clamp(Math.max(groundFit, basementFit, MIN_TRACK), MIN_TRACK, MAX_TRACK);
+  const midW = clampNum(Math.max(groundFit, basementFit, MIN_TRACK), MIN_TRACK, MAX_TRACK);
 
   const leftW = showLeft ? clamp(leftUnits * U, SIDE_MIN, SIDE_MAX) : 0;
   const rightW = showRight ? clamp(rightUnits * U, SIDE_MIN, SIDE_MAX) : 0;
