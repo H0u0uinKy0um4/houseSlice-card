@@ -518,8 +518,18 @@ export class HouseTempCard extends HTMLElement {
       `;
     }).join("");
 
-    // Chimney on main roof
-    const chimney = `<rect x="${model.tracks.mid.x + model.tracks.mid.w * 0.72}" y="${model.viewBox.h ? 18 : 18}" width="14" height="28" rx="2" fill="#1c1c1c" stroke="rgba(255,255,255,0.32)" stroke-width="1.5"></rect>`;
+    // Chimney on main roof (anchored to the right roof slope and drawn behind roofSvg)
+    const atticShell = model.shells.find(s => s.id === "attic");
+    const midTrack = model.tracks.mid;
+    const atticY = atticShell ? atticShell.y : 10;
+    const atticH = atticShell ? atticShell.h : 96;
+    const chimneyW = 14;
+    const chimneyX = midTrack.x + midTrack.w * 0.72;
+    const slopeT = (chimneyX + chimneyW / 2 - (midTrack.x + midTrack.w / 2)) / (midTrack.w / 2 + 6);
+    const slopeY = atticY + 2 + slopeT * atticH;
+    const chimneyY = Math.max(2, slopeY - 24);
+    const chimneyH = Math.max(16, slopeY - chimneyY + 8);
+    const chimney = `<rect x="${chimneyX.toFixed(1)}" y="${chimneyY.toFixed(1)}" width="${chimneyW}" height="${chimneyH.toFixed(1)}" rx="2" fill="#1c1c1c" stroke="rgba(255,255,255,0.32)" stroke-width="1.5"></rect>`;
 
     // Room tiles (HTML overlay)
     const roomTiles = model.rooms.map((rm) => {
@@ -541,7 +551,6 @@ export class HouseTempCard extends HTMLElement {
     }).join("");
 
     // Attic label (HTML overlay, centered in attic shell)
-    const atticShell = model.shells.find(s => s.id === "attic");
     const atticLabel = atticShell ? `
       <div class="attic-label-overlay${atticReading.entity ? " clickable" : ""}"
            ${atticReading.entity ? `data-entity="${escapeHtml(atticReading.entity)}" title="${escapeHtml(atticReading.entity)}"` : ""}
@@ -556,8 +565,8 @@ export class HouseTempCard extends HTMLElement {
       <div class="house-stage" style="aspect-ratio:${w} / ${h}; max-width:${stageMaxW}px;">
         <svg class="house-geo" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMin meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           ${shellSvg}
-          ${roofSvg}
           ${chimney}
+          ${roofSvg}
         </svg>
         <div class="house-overlay">
           ${roomTiles}
