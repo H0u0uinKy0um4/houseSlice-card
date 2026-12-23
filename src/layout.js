@@ -101,13 +101,13 @@ export function solveHouseLayout(config) {
   const SIDE_MIN = 110;
   const SIDE_MAX = 260;
   const OUTER_PAD = 10;
-  const ROOF_H = 78;
-  const WING_ROOF_H = 22;
+  const ROOF_H = 96;
+  const WING_ROOF_H = 26;
 
-  const UPPER_H = showUpper ? 66 : 0;
-  const GROUND_H = 68;
-  const WING_H = 68;
-  const BASEMENT_H = showBasement ? 58 : 0;
+  const UPPER_H = showUpper ? 88 : 0;
+  const GROUND_H = 90;
+  const WING_H = 90;
+  const BASEMENT_H = showBasement ? 76 : 0;
 
   const leftUnits = showLeft ? Math.max(showLeftWing ? totalUnits(leftRooms) : 0, hasBasementLeft ? totalUnits(bLeft) : 0, 1) : 0;
   const rightUnits = showRight ? Math.max(showRightWing ? totalUnits(rightRooms) : 0, hasBasementRight ? totalUnits(bRight) : 0, 1) : 0;
