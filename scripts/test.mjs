@@ -302,4 +302,23 @@ editor._config.title = "Changed";
 editor._emitConfig();
 assert.equal(emitted.title, "Changed");
 
+// Room left/right reordering test
+editor.setConfig({
+  ...stub,
+  rooms: {
+    ...stub.rooms,
+    ground: [
+      { name: "First", entity: "" },
+      { name: "Second", entity: "" },
+      { name: "Third", entity: "" },
+    ],
+  },
+});
+editor._moveRoom("ground", 0, 1);
+assert.deepEqual(editor._config.rooms.ground.map((r) => r.name), ["Second", "First", "Third"]);
+editor._moveRoom("ground", 2, -1);
+assert.deepEqual(editor._config.rooms.ground.map((r) => r.name), ["Second", "Third", "First"]);
+editor._moveRoom("ground", 0, -1); // out of bounds no-op
+assert.deepEqual(editor._config.rooms.ground.map((r) => r.name), ["Second", "Third", "First"]);
+
 console.log("All tests passed.");

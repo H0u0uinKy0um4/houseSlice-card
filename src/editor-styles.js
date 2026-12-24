@@ -267,9 +267,13 @@ export const EDITOR_STYLES = `
     justify-content: center;
     padding: 0;
   }
-  .icon-btn:hover {
+  .icon-btn:hover:not(:disabled) {
     background: rgba(var(--rgb-primary-text-color, 255,255,255), 0.06);
     color: var(--primary-text-color);
+  }
+  .icon-btn:disabled {
+    opacity: 0.28;
+    cursor: default;
   }
   .icon-btn.danger:hover {
     background: rgba(244, 67, 54, 0.12);

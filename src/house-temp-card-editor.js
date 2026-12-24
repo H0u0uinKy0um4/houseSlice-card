@@ -150,6 +150,19 @@ export class HouseTempCardEditor extends HTMLElement {
     this._emitConfig();
   }
 
+  _moveRoom(zone, index, delta) {
+    const rooms = deepClone(this._config.rooms);
+    const list = rooms[zone];
+    if (!Array.isArray(list)) return;
+    const target = index + delta;
+    if (target < 0 || target >= list.length) return;
+    const [item] = list.splice(index, 1);
+    list.splice(target, 0, item);
+    this._config = cloneConfig({ ...this._config, rooms });
+    this._sync();
+    this._emitConfig();
+  }
+
   _applyPreset(presetKey) {
     const preset = LAYOUT_PRESETS[presetKey];
     if (!preset) return;
@@ -392,6 +405,15 @@ export class HouseTempCardEditor extends HTMLElement {
       });
     });
 
+    container.querySelectorAll("[data-move-zone]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const zone = btn.getAttribute("data-move-zone");
+        const index = Number(btn.getAttribute("data-move-index"));
+        const delta = Number(btn.getAttribute("data-move-delta"));
+        this._moveRoom(zone, index, delta);
+      });
+    });
+
     container.querySelectorAll("[data-room-zone]").forEach((input) => {
       const handler = (e) => {
         const zone = input.getAttribute("data-room-zone");
@@ -456,7 +478,7 @@ export class HouseTempCardEditor extends HTMLElement {
 
     const rows = rooms.length
       ? `<div class="room-list">
-          ${rooms.map((room, index) => this._renderRoomRow(zone, room, index)).join("")}
+          ${rooms.map((room, index) => this._renderRoomRow(zone, room, index, rooms.length)).join("")}
         </div>`
       : `<div class="empty-rooms">No rooms configured for this section.</div>`;
 
@@ -485,10 +507,12 @@ export class HouseTempCardEditor extends HTMLElement {
     `;
   }
 
-  _renderRoomRow(zone, room, index) {
+  _renderRoomRow(zone, room, index, total = 1) {
     const name = (room?.name ?? "").replace(/"/g, "&quot;");
     const entity = (room?.entity ?? "");
     const size = Math.max(1, Math.min(6, Number(room?.size) || 1));
+    const isFirst = index === 0;
+    const isLast = index >= total - 1;
     const sizeOptions = [1, 2, 3, 4, 5, 6].map((n) => {
       const labels = { 1: "S", 2: "M", 3: "L", 4: "XL", 5: "XL+", 6: "XXL" };
       const active = n === size ? " active" : "";
@@ -511,6 +535,30 @@ export class HouseTempCardEditor extends HTMLElement {
             data-room-field="name"
           />
           <div class="room-card-actions">
+            <button
+              type="button"
+              class="icon-btn"
+              title="Move left"
+              aria-label="Move room left"
+              data-move-zone="${zone}"
+              data-move-index="${index}"
+              data-move-delta="-1"
+              ${isFirst ? "disabled" : ""}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z"/></svg>
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              title="Move right"
+              aria-label="Move room right"
+              data-move-zone="${zone}"
+              data-move-index="${index}"
+              data-move-delta="1"
+              ${isLast ? "disabled" : ""}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z"/></svg>
+            </button>
             <button
               type="button"
               class="icon-btn danger"
