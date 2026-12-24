@@ -3,8 +3,8 @@
  * Source files live in ./src/ — run `npm run build` after editing.
  */
 /* --- src/constants.js --- */
-const CARD_VERSION = "1.1.1";
-const CARD_BUILD_DATE = "2026-12-23";
+const CARD_VERSION = "1.1.2";
+const CARD_BUILD_DATE = "2026-12-24";
 
 const CARD_TAG = "house-temp-card";
 const EDITOR_TAG = "house-temp-card-editor";
@@ -2460,6 +2460,13 @@ class HouseTempCardEditor extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
+    // Prevent HA global shortcuts (e.g. 'd', 'e', 'c') from firing while typing in Shadow DOM inputs.
+    this.shadowRoot.addEventListener("keydown", (e) => {
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+        e.stopPropagation();
+      }
+    });
     this._config = null;
     this._hass = null;
     this._initialized = false;

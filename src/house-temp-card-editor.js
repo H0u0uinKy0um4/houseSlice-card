@@ -47,6 +47,13 @@ export class HouseTempCardEditor extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
+    // Prevent HA global shortcuts (e.g. 'd', 'e', 'c') from firing while typing in Shadow DOM inputs.
+    this.shadowRoot.addEventListener("keydown", (e) => {
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+        e.stopPropagation();
+      }
+    });
     this._config = null;
     this._hass = null;
     this._initialized = false;
