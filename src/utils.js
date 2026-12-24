@@ -57,9 +57,10 @@ function normalizeRoom(room, index) {
   const r = room && typeof room === "object" ? room : {};
   const name = typeof r.name === "string" && r.name.trim() ? r.name.trim() : `Room ${index + 1}`;
   const entity = typeof r.entity === "string" ? r.entity.trim() : "";
+  const humidity_entity = typeof r.humidity_entity === "string" ? r.humidity_entity.trim() : "";
   const rawSize = Number(r.size);
   const size = Number.isFinite(rawSize) ? Math.min(6, Math.max(1, Math.round(rawSize))) : 1;
-  return { name, entity, size };
+  return humidity_entity ? { name, entity, humidity_entity, size } : { name, entity, size };
 }
 
 export function normalizeRooms(input) {
@@ -87,6 +88,7 @@ export function normalizeConfig(config) {
     outside_entity: typeof c.outside_entity === "string" ? c.outside_entity.trim() : "",
     temperature_unit: typeof c.temperature_unit === "string" ? c.temperature_unit : "",
     layout: typeof c.layout === "string" ? c.layout : "extension",
+    max_width: Number.isFinite(Number(c.max_width)) && Number(c.max_width) > 0 ? Math.round(Number(c.max_width)) : 0,
     structure: normalizeStructure(c.structure),
     thresholds: normalizeThresholds(c.thresholds),
     rooms: normalizeRooms(c.rooms),

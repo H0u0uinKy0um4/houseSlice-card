@@ -72,6 +72,7 @@ export class HouseTempCard extends HTMLElement {
     for (const zone of Object.keys(this._config.rooms)) {
       for (const room of this._config.rooms[zone] || []) {
         if (room.entity) ids.push(room.entity);
+        if (room.humidity_entity) ids.push(room.humidity_entity);
       }
     }
     return ids
@@ -450,11 +451,21 @@ export class HouseTempCard extends HTMLElement {
   _roomReading(zone, index) {
     const rooms = this._config.rooms?.[zone] || [];
     const room = rooms[index];
-    if (!room) return { name: "Room", entity: "", value: null, unit: this._config.temperature_unit || "°C", display: "—", missing: true, size: 1 };
+    if (!room) return { name: "Room", entity: "", humidityDisplay: "", value: null, unit: this._config.temperature_unit || "°C", display: "—", missing: true, size: 1 };
     const t = getEntityDisplay(this._hass, room.entity, this._config.temperature_unit || "°C");
+    let humidityDisplay = "";
+    if (room.humidity_entity && this._hass?.states?.[room.humidity_entity]) {
+      const hState = this._hass.states[room.humidity_entity];
+      const hVal = parseFloat(hState.state);
+      if (Number.isFinite(hVal)) {
+        const hUnit = hState.attributes?.unit_of_measurement || "%";
+        humidityDisplay = `${Math.round(hVal)}${hUnit}`;
+      }
+    }
     return {
       name: room.name || "Room",
       entity: room.entity || "",
+      humidityDisplay,
       value: t.value,
       unit: t.unit,
       display: t.display,
@@ -500,25 +511,52 @@ export class HouseTempCard extends HTMLElement {
     // Shell outlines
     const shellSvg = model.shells.filter(s => s.kind !== "attic").map((s) => {
       const isBasement = s.kind === "basement";
-      const stroke = isBasement ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.28)";
-      const fill = isBasement ? "rgba(0,0,0,0.28)" : "rgba(255,255,255,0.02)";
+      const stroke = isBasement ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.28)";
+      const fill = isBasement ? "rgba(0,0,0,0.44)" : "rgba(255,255,255,0.02)";
       const sw = isBasement ? 1.2 : 1.8;
-      const rx = isBasement ? 0 : 0;
-      // ground line marker (greenish) on ground shell bottom? keep simple
-      const groundLine = s.kind === "core" && s.zone === "ground"
-        ? `<line x1="${s.x}" y1="${s.y + s.h}" x2="${s.x + s.w}" y2="${s.y + s.h}" stroke="rgba(126, 217, 87, 0.35)" stroke-width="2"></line>`
-        : "";
       const topLine = (s.kind === "core" || s.kind.startsWith("wing"))
         ? `<line x1="${s.x}" y1="${s.y}" x2="${s.x + s.w}" y2="${s.y}" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"></line>`
         : "";
       return `
-        <rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" rx="${rx}"></rect>
+        <rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"></rect>
         ${topLine}
-        ${groundLine}
       `;
     }).join("");
 
-    // Chimney on main roof (anchored to the right roof slope and drawn behind roofSvg)
+    // Extended ground-level datum line + subtle earth hatch ticks
+    const groundShell = model.shells.find(s => s.id === "ground");
+    const leftWingShell = model.shells.find(s => s.id === "left");
+    const rightWingShell = model.shells.find(s => s.id === "right");
+    let groundDatumSvg = "";
+    if (groundShell) {
+      const gY = groundShell.y + groundShell.h;
+      const gLeft = (leftWingShell ? leftWingShell.x : groundShell.x) - 14;
+      const gRight = (rightWingShell ? rightWingShell.x + rightWingShell.w : groundShell.x + groundShell.w) + 14;
+      const ticks = [];
+      for (let tx = gLeft + 4; tx <= gRight - 4; tx += 12) {
+        ticks.push(`<line x1="${tx}" y1="${gY + 1}" x2="${tx - 4}" y2="${gY + 5}" stroke="rgba(134, 239, 172, 0.25)" stroke-width="1.2"></line>`);
+      }
+      groundDatumSvg = `
+        <line x1="${gLeft}" y1="${gY}" x2="${gRight}" y2="${gY}" stroke="rgba(134, 239, 172, 0.42)" stroke-width="2" stroke-linecap="round"></line>
+        ${ticks.join("")}
+      `;
+    }
+
+    // Subtle blueprint elevation markers (2F, 1F, B1) on outer left edge
+    const upperShell = model.shells.find(s => s.id === "upper");
+    const basementLeftmost = model.shells
+      .filter(s => s.kind === "basement")
+      .sort((a, b) => a.x - b.x)[0];
+    const groundLeftX = leftWingShell ? leftWingShell.x : (groundShell ? groundShell.x : model.tracks.mid.x);
+    const levelTags = [];
+    if (upperShell) levelTags.push({ label: "2F", x: upperShell.x - 6, y: upperShell.y + upperShell.h / 2 + 3 });
+    if (groundShell) levelTags.push({ label: "1F", x: groundLeftX - 6, y: groundShell.y + groundShell.h / 2 + 3 });
+    if (basementLeftmost) levelTags.push({ label: "B1", x: basementLeftmost.x - 6, y: basementLeftmost.y + basementLeftmost.h / 2 + 3 });
+    const levelSvg = levelTags.map(t =>
+      `<text x="${t.x}" y="${t.y}" text-anchor="end" fill="rgba(255,255,255,0.28)" font-size="9" font-weight="600" font-family="Inter, system-ui, sans-serif">${t.label}</text>`
+    ).join("");
+
+    // Chimney on main roof (anchored to the right roof slope with architectural cap, drawn behind roofSvg)
     const atticShell = model.shells.find(s => s.id === "attic");
     const midTrack = model.tracks.mid;
     const atticY = atticShell ? atticShell.y : 10;
@@ -527,9 +565,12 @@ export class HouseTempCard extends HTMLElement {
     const chimneyX = midTrack.x + midTrack.w * 0.72;
     const slopeT = (chimneyX + chimneyW / 2 - (midTrack.x + midTrack.w / 2)) / (midTrack.w / 2 + 6);
     const slopeY = atticY + 2 + slopeT * atticH;
-    const chimneyY = Math.max(2, slopeY - 24);
+    const chimneyY = Math.max(4, slopeY - 24);
     const chimneyH = Math.max(16, slopeY - chimneyY + 8);
-    const chimney = `<rect x="${chimneyX.toFixed(1)}" y="${chimneyY.toFixed(1)}" width="${chimneyW}" height="${chimneyH.toFixed(1)}" rx="2" fill="#1c1c1c" stroke="rgba(255,255,255,0.32)" stroke-width="1.5"></rect>`;
+    const chimney = `
+      <rect x="${chimneyX.toFixed(1)}" y="${chimneyY.toFixed(1)}" width="${chimneyW}" height="${chimneyH.toFixed(1)}" rx="1.5" fill="#1c1c1c" stroke="rgba(255,255,255,0.32)" stroke-width="1.5"></rect>
+      <rect x="${(chimneyX - 2).toFixed(1)}" y="${(chimneyY - 2).toFixed(1)}" width="${chimneyW + 4}" height="4" rx="1" fill="#26282d" stroke="rgba(255,255,255,0.40)" stroke-width="1.2"></rect>
+    `;
 
     // Room tiles (HTML overlay)
     const roomTiles = model.rooms.map((rm) => {
@@ -541,31 +582,40 @@ export class HouseTempCard extends HTMLElement {
       const title = entity ? ` title="${escapeHtml(entity)}"` : "";
       const dataEntity = entity ? ` data-entity="${escapeHtml(entity)}"` : "";
       const valueText = missing ? "missing" : escapeHtml(reading.display);
+      const humBadge = reading.humidityDisplay
+        ? `<span class="room-humidity">${escapeHtml(reading.humidityDisplay)}</span>`
+        : "";
       return `
         <div class="room-tile${clickable}"${title}${dataEntity}
-             style="${rectStyle(rm)}background:${style.gradient};border-color:${style.border};">
-          <div class="room-name" title="${escapeHtml(reading.name)}">${escapeHtml(reading.name)}</div>
+             style="${rectStyle(rm)}background:${style.gradient};border-color:${style.border};border-left-color:${style.border};">
+          <div class="room-tile-top">
+            <div class="room-name" title="${escapeHtml(reading.name)}">${escapeHtml(reading.name)}</div>
+            ${humBadge}
+          </div>
           <div class="room-temp ${missing ? "is-missing" : ""}">${valueText}</div>
         </div>
       `;
     }).join("");
 
-    // Attic label (HTML overlay, centered in attic shell)
+    // Attic label (HTML overlay, stacked cleanly in attic triangle)
     const atticLabel = atticShell ? `
       <div class="attic-label-overlay${atticReading.entity ? " clickable" : ""}"
            ${atticReading.entity ? `data-entity="${escapeHtml(atticReading.entity)}" title="${escapeHtml(atticReading.entity)}"` : ""}
-           style="left:${pct(atticShell.x, w)}%;top:${pct(atticShell.y + atticShell.h * 0.45, h)}%;width:${pct(atticShell.w, w)}%;height:${pct(atticShell.h * 0.45, h)}%;">
+           style="left:${pct(atticShell.x, w)}%;top:${pct(atticShell.y + atticShell.h * 0.34, h)}%;width:${pct(atticShell.w, w)}%;height:${pct(atticShell.h * 0.58, h)}%;">
         <span class="attic-name">${escapeHtml(atticReading.name || "Attic")}</span>
         <span class="attic-temp">${escapeHtml(atticReading.display)}</span>
       </div>
     ` : "";
 
+    const maxWStyle = this._config.max_width > 0 ? ` max-width:${this._config.max_width}px;` : "";
     return `
-      <div class="house-stage" style="aspect-ratio:${w} / ${h};">
+      <div class="house-stage" style="aspect-ratio:${w} / ${h};${maxWStyle}">
         <svg class="house-geo" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMin meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           ${shellSvg}
           ${chimney}
           ${roofSvg}
+          ${groundDatumSvg}
+          ${levelSvg}
         </svg>
         <div class="house-overlay">
           ${roomTiles}
@@ -762,8 +812,9 @@ export class HouseTempCard extends HTMLElement {
         position: absolute;
         box-sizing: border-box;
         border: 1px solid rgba(255,255,255,0.16);
+        border-left-width: 3px;
         border-radius: 6px;
-        padding: clamp(3px, 0.7cqw, 7px) clamp(4px, 0.9cqw, 9px);
+        padding: clamp(4px, 0.75cqw, 8px) clamp(5px, 0.95cqw, 10px);
         display: flex;
         flex-direction: column;
         justify-content: space-between;
@@ -772,6 +823,22 @@ export class HouseTempCard extends HTMLElement {
         overflow: hidden;
         min-width: 0;
         transition: filter 120ms ease, box-shadow 120ms ease;
+      }
+      .room-tile-top {
+        width: 100%;
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 4px;
+        min-width: 0;
+      }
+      .room-humidity {
+        font-size: clamp(8px, 1.1cqw, 11px);
+        font-weight: 600;
+        color: rgba(148, 163, 184, 0.85);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        flex-shrink: 0;
       }
       .room-tile .room-name {
         width: 100%;
@@ -788,9 +855,9 @@ export class HouseTempCard extends HTMLElement {
       }
       .room-tile .room-temp {
         width: 100%;
-        font-size: clamp(11px, 2.1cqw, 16px);
+        font-size: clamp(13px, 2.35cqw, 20px);
         font-weight: 700;
-        line-height: 1.15;
+        line-height: 1.1;
       }
       .room-tile .room-temp.is-missing {
         font-size: clamp(9px, 1.4cqw, 11px);
@@ -804,15 +871,26 @@ export class HouseTempCard extends HTMLElement {
       .attic-label-overlay {
         position: absolute;
         display: flex;
+        flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: clamp(4px, 1cqw, 10px);
+        gap: 2px;
         pointer-events: none;
         color: #fff;
         text-shadow: 0 1px 6px rgba(0,0,0,0.75);
-        font-size: clamp(10px, 1.7cqw, 14px);
+        font-size: clamp(10px, 1.5cqw, 13px);
         padding: 0 8px;
         box-sizing: border-box;
+      }
+      .attic-label-overlay .attic-name {
+        font-weight: 500;
+        color: rgba(255,255,255,0.82);
+        font-size: clamp(9px, 1.3cqw, 12px);
+      }
+      .attic-label-overlay .attic-temp {
+        font-weight: 700;
+        font-size: clamp(13px, 2.2cqw, 18px);
+        line-height: 1.1;
       }
       .attic-label-overlay.clickable { pointer-events: auto; cursor: pointer; }
       .attic-label-overlay .attic-name { font-weight: 600; color: rgba(255,255,255,0.95); }

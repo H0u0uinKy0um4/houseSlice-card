@@ -100,7 +100,7 @@ export function solveHouseLayout(config) {
   const MAX_TRACK = 960;
   const SIDE_MIN = 120;
   const SIDE_MAX = 320;
-  const OUTER_PAD = 10;
+  const OUTER_PAD = 24;
   const ROOF_H = 96;
   const WING_ROOF_H = 26;
 
