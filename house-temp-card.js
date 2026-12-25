@@ -3,8 +3,8 @@
  * Source files live in ./src/ — run `npm run build` after editing.
  */
 /* --- src/constants.js --- */
-const CARD_VERSION = "1.1.2";
-const CARD_BUILD_DATE = "2026-12-24";
+const CARD_VERSION = "1.1.3";
+const CARD_BUILD_DATE = "2026-12-25";
 
 const CARD_TAG = "house-temp-card";
 const EDITOR_TAG = "house-temp-card-editor";
@@ -2461,18 +2461,26 @@ class HouseTempCardEditor extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     // Prevent HA global shortcuts (e.g. 'd', 'e', 'c') from firing while typing in Shadow DOM inputs.
-    this.shadowRoot.addEventListener("keydown", (e) => {
-      const tag = e.target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+    const stopKeyLeak = (e) => {
+      const path = typeof e.composedPath === "function" ? e.composedPath() : [e.target];
+      const inTextInput = path.some((node) => {
+        const tag = node?.tagName;
+        return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "HA-TEXTFIELD" || tag === "HA-SELECTOR";
+      });
+      if (inTextInput) {
         e.stopPropagation();
       }
-    });
+    };
+    this.shadowRoot.addEventListener("keydown", stopKeyLeak);
+    this.shadowRoot.addEventListener("keyup", stopKeyLeak);
+    this.shadowRoot.addEventListener("keypress", stopKeyLeak);
     this._config = null;
     this._hass = null;
     this._initialized = false;
     this._yamlDraft = "";
     this._yamlError = "";
     this._collapsedZones = new Set();
+    this._lastRoomsSig = "";
   }
 
   setConfig(config) {
@@ -2774,8 +2782,43 @@ class HouseTempCardEditor extends HTMLElement {
     const alignSel = this.shadowRoot.getElementById("basement-align");
     if (alignSel) alignSel.value = this._config.structure.basement_align || "middle";
 
-    this._renderRoomsEditor();
+    const roomsSig = this._getRoomsStructureSig();
+    const roomsEditor = this.shadowRoot.getElementById("rooms-editor");
+    const canPatchInPlace =
+      roomsEditor &&
+      roomsSig === this._lastRoomsSig &&
+      typeof roomsEditor.querySelector === "function" &&
+      roomsEditor.querySelector(".room-card");
+
+    if (canPatchInPlace) {
+      this._syncRoomsInPlace(roomsEditor);
+    } else {
+      this._renderRoomsEditor();
+    }
     this._refreshYamlPreview();
+  }
+
+  _getRoomsStructureSig() {
+    const s = this._config?.structure || {};
+    const zones = ZONE_ORDER.map((z) => `${z}:${(this._config?.rooms?.[z] || []).length}`).join("|");
+    return `${!!s.upper_floor},${!!s.basement},${!!s.left_wing},${!!s.right_wing}::${zones}`;
+  }
+
+  _syncRoomsInPlace(container) {
+    container.querySelectorAll(".room-name-input").forEach((input) => {
+      if (this.shadowRoot.activeElement === input) return;
+      const zone = input.getAttribute("data-room-zone");
+      const index = Number(input.getAttribute("data-room-index"));
+      const nextVal = this._config?.rooms?.[zone]?.[index]?.name ?? "";
+      if (input.value !== nextVal) input.value = nextVal;
+    });
+    container.querySelectorAll("[data-size-set]").forEach((btn) => {
+      const zone = btn.getAttribute("data-size-set");
+      const index = Number(btn.getAttribute("data-size-index"));
+      const val = Number(btn.getAttribute("data-size-value"));
+      const current = Math.max(1, Math.min(6, Number(this._config?.rooms?.[zone]?.[index]?.size) || 1));
+      btn.classList.toggle("active", val === current);
+    });
   }
 
   _setToggle(id, value) {
@@ -2799,6 +2842,7 @@ class HouseTempCardEditor extends HTMLElement {
     const container = this.shadowRoot.getElementById("rooms-editor");
     if (!container) return;
 
+    this._lastRoomsSig = this._getRoomsStructureSig();
     container.innerHTML = ZONE_ORDER.map((zone) => this._renderZoneBlock(zone)).join("");
 
     // Wire events
