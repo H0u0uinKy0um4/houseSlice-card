@@ -109,19 +109,19 @@ export function solveHouseLayout(config, opts = {}) {
   const bMid = (basementSlots.middle && basementSlots.middle.length) ? basementSlots.middle : [];
   const bRight = basementSlots.right || [];
 
-  const U = 68;
-  const MIN_TRACK = 200;
+  const U = 84;
+  const MIN_TRACK = 240;
   const MAX_TRACK = 960;
   const SIDE_MIN = 120;
   const SIDE_MAX = 320;
   const OUTER_PAD = 24;
-  const ROOF_H = 96;
+  const ROOF_H = 86;
   const WING_ROOF_H = 26;
 
-  const UPPER_H = showUpper ? 88 : 0;
-  const GROUND_H = 90;
-  const WING_H = 90;
-  const BASEMENT_H = showBasement ? 76 : 0;
+  const UPPER_H = showUpper ? 76 : 0;
+  const GROUND_H = 78;
+  const WING_H = 78;
+  const BASEMENT_H = showBasement ? 68 : 0;
 
   const leftUnits = showLeft ? Math.max(showLeftWing ? totalUnits(leftRooms) : 0, hasBasementLeft ? totalUnits(bLeft) : 0, 1) : 0;
   const rightUnits = showRight ? Math.max(showRightWing ? totalUnits(rightRooms) : 0, hasBasementRight ? totalUnits(bRight) : 0, 1) : 0;
@@ -304,14 +304,14 @@ export function solveHouseLayout(config, opts = {}) {
 export function solveFloorsLayout(house, config, opts = {}) {
   const floors = house?.floors || [];
   const allRooms = house?.rooms || [];
-  const U = 68;
-  const MIN_TRACK = 200;
+  const U = 92;
+  const MIN_TRACK = 260;
   const MAX_TRACK = 960;
   const GUTTER = 82;
-  const ROOF_H = 96;
-  const FLOOR_H = 88;
-  const BASEMENT_H = 76;
-  const UNASSIGNED_H = 72;
+  const ROOF_H = 72;
+  const FLOOR_H = 72;
+  const BASEMENT_H = 66;
+  const UNASSIGNED_H = 64;
 
   if (floors.length === 0) {
     return {
