@@ -3,7 +3,7 @@
  * Source files live in ./src/ — run `npm run build` after editing.
  */
 /* --- src/constants.js --- */
-const CARD_VERSION = "3.0.0";
+const CARD_VERSION = "3.1.0";
 const CARD_BUILD_DATE = "2026-12-31";
 
 const CARD_TAG = "house-temp-card";
@@ -15,6 +15,7 @@ const DEFAULT_FLOORS_CONFIG = {
   hidden_areas: [],
   area_order: [],
   order: [],
+  attic_area: "",
   overrides: {},
 };
 
@@ -109,6 +110,9 @@ function normalizeFloorsConfig(input, config) {
     hidden_areas: stringArray(src.hidden_areas ?? c.hidden_areas),
     area_order: stringArray(src.area_order),
     order: stringArray(src.order ?? c.floor_order),
+    attic_area: typeof src.attic_area === "string"
+      ? src.attic_area.trim()
+      : (typeof c.attic_area === "string" ? c.attic_area.trim() : ""),
     overrides,
   };
 }
@@ -332,6 +336,9 @@ function resolveRegistryHouse(hass, config) {
   const overrides = fc.overrides || {};
   const floorsConfigOrder = fc.order || [];
   const globalAreaOrder = fc.area_order || [];
+  const atticAreaId = typeof fc.attic_area === "string" ? fc.attic_area.trim() : "";
+  const allAreas = getHassAreas(hass);
+  const atticArea = atticAreaId ? allAreas.find((a) => a.area_id === atticAreaId) || null : null;
 
   const allFloors = sortFloors(getHassFloors(hass), floorsConfigOrder);
   const floors = [];
@@ -342,8 +349,11 @@ function resolveRegistryHouse(hass, config) {
     const fOverride = overrides[floor.floor_id] || {};
     if (fOverride.hidden) continue;
 
-    const floorAreas = getHassAreas(hass).filter(
-      (a) => a.floor_id === floor.floor_id && !hiddenAreas.has(a.area_id) && !fOverride.areas?.[a.area_id]?.hidden
+    const floorAreas = allAreas.filter(
+      (a) => a.floor_id === floor.floor_id
+        && a.area_id !== atticAreaId
+        && !hiddenAreas.has(a.area_id)
+        && !fOverride.areas?.[a.area_id]?.hidden
     );
     const areaSpecs = floorAreas.map((area) => makeAreaSpec(hass, floor.floor_id, area, fOverride.areas?.[area.area_id]));
     const ordered = sortAreaSpecs(areaSpecs, fOverride.area_order || globalAreaOrder);
@@ -359,8 +369,10 @@ function resolveRegistryHouse(hass, config) {
   }
 
   if (fc.include_unassigned) {
-    const unassignedAreas = getHassAreas(hass).filter(
-      (a) => (!a.floor_id || !allFloors.some((f) => f.floor_id === a.floor_id)) && !hiddenAreas.has(a.area_id)
+    const unassignedAreas = allAreas.filter(
+      (a) => (!a.floor_id || !allFloors.some((f) => f.floor_id === a.floor_id))
+        && a.area_id !== atticAreaId
+        && !hiddenAreas.has(a.area_id)
     );
     const areaSpecs = [];
     for (const area of unassignedAreas) {
@@ -382,7 +394,17 @@ function resolveRegistryHouse(hass, config) {
     }
   }
 
-  return { floors, rooms };
+  let attic = null;
+  if (atticArea) {
+    const floorId = atticArea.floor_id || UNASSIGNED_FLOOR_ID;
+    const areaOverride = overrides[floorId]?.areas?.[atticArea.area_id]
+      || overrides[UNASSIGNED_FLOOR_ID]?.areas?.[atticArea.area_id]
+      || overrides[atticArea.area_id];
+    attic = makeAreaSpec(hass, floorId, atticArea, areaOverride);
+    attic.isAttic = true;
+  }
+
+  return { floors, rooms, attic };
 }
 
 let registryCache = {
@@ -450,10 +472,10 @@ function layoutSingleRow(rooms, shell, gap = 4, pad = 5) {
   return cells;
 }
 
-function buildChimney(anchor, midTrack) {
+function buildChimney(anchor, midTrack, positionRatio = 0.72) {
   if (!anchor || !midTrack) return null;
   const chimneyW = 14;
-  const chimneyX = midTrack.x + midTrack.w * 0.72;
+  const chimneyX = midTrack.x + midTrack.w * positionRatio;
   const slopeT = (chimneyX + chimneyW / 2 - (midTrack.x + midTrack.w / 2)) / (midTrack.w / 2 + 6);
   const slopeY = anchor.y + 2 + slopeT * anchor.h;
   const chimneyY = Math.max(4, slopeY - 24);
@@ -500,11 +522,12 @@ function truncateLabel(label, max = 14) {
 function solveFloorsLayout(house, config, opts = {}) {
   const floors = house?.floors || [];
   const allRooms = house?.rooms || [];
+  const attic = house?.attic || null;
   const U = 92;
   const MIN_TRACK = 260;
   const MAX_TRACK = 960;
   const GUTTER = 82;
-  const ROOF_H = 72;
+  const ROOF_H = attic ? 108 : 72;
   const FLOOR_H = 72;
   const BASEMENT_H = 66;
   const UNASSIGNED_H = 64;
@@ -555,6 +578,19 @@ function solveFloorsLayout(house, config, opts = {}) {
     y += h;
   });
 
+  if (attic) {
+    const tileW = Math.min(roofAnchor.w * 0.5, 420);
+    const tileH = roofAnchor.h * 0.42;
+    rooms.push({
+      ...attic,
+      index: 0,
+      x: roofAnchor.x + (roofAnchor.w - tileW) / 2,
+      y: roofAnchor.y + roofAnchor.h * 0.46,
+      w: tileW,
+      h: tileH,
+    });
+  }
+
   const totalH = y + 10;
   const groundShell = shells.find((s) => s.id === "ground");
   const datum = groundShell
@@ -575,9 +611,10 @@ function solveFloorsLayout(house, config, opts = {}) {
     meta: {
       datum,
       levelTags,
-      chimney: buildChimney(roofAnchor, { x: GUTTER, w: midW }),
+      chimney: buildChimney(roofAnchor, { x: GUTTER, w: midW }, attic ? 0.78 : 0.72),
       roofStyle: opts.roofStyle || getThermalStyle(null, config?.thresholds),
       roofLabel: null,
+      hasAttic: !!attic,
       totalW, totalH,
     },
   };
@@ -1053,6 +1090,10 @@ class HouseTempCard extends HTMLElement {
       if (room.entity) ids.add(room.entity);
       if (room.humidity_entity) ids.add(room.humidity_entity);
     }
+    if (house.attic) {
+      if (house.attic.entity) ids.add(house.attic.entity);
+      if (house.attic.humidity_entity) ids.add(house.attic.humidity_entity);
+    }
     const prefix = `hass|${getRegistrySignature(this._hass)}|`;
     return prefix + [...ids]
       .map((id) => {
@@ -1234,14 +1275,20 @@ class HouseTempCard extends HTMLElement {
     const outside = getEntityDisplay(this._hass, this._config.outside_entity, this._config.temperature_unit || "°C");
     const house = resolveRegistryHouse(this._hass, this._config);
     house.rooms = house.rooms.map((r) => this._hydrateSpec(r));
+    if (house.attic) house.attic = this._hydrateSpec(house.attic);
 
     const thresholds = this._config.thresholds;
-    const topFloorId = house.floors[0]?.id;
-    const vals = house.rooms
-      .filter((r) => r.floorId === topFloorId && typeof r.value === "number")
-      .map((r) => r.value);
-    const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
-    const roofStyle = getThermalStyle(avg, thresholds);
+    let roofStyle;
+    if (house.attic) {
+      roofStyle = getThermalStyle(house.attic.value, thresholds);
+    } else {
+      const topFloorId = house.floors[0]?.id;
+      const vals = house.rooms
+        .filter((r) => r.floorId === topFloorId && typeof r.value === "number")
+        .map((r) => r.value);
+      const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+      roofStyle = getThermalStyle(avg, thresholds);
+    }
 
     const model = solveFloorsLayout(house, this._config, { roofStyle });
 
@@ -1709,6 +1756,11 @@ class HouseTempCardEditor extends HTMLElement {
             <h3 class="section-title">Home Assistant Floors &amp; Rooms</h3>
           </div>
           <p class="section-hint">Floors and rooms are read automatically from Home Assistant (Settings → Areas &amp; Zones). Use the arrows to change room position on a floor. Temperature and humidity sensors are auto-detected from each area's sensor setting and its assigned entities.</p>
+          <div class="field" style="max-width:420px;">
+            <label for="attic-area-select">Attic / roof room (optional)</label>
+            <select id="attic-area-select" aria-label="Attic / roof room"></select>
+            <div class="section-hint" style="margin:0;">Shown inside the roof instead of its floor row. Its temperature sets the roof color; when none is selected the roof uses the top floor average.</div>
+          </div>
           <label class="toggle-pill">
             <input type="checkbox" id="toggle-include-unassigned" />
             Include areas without a floor
@@ -1777,6 +1829,10 @@ class HouseTempCardEditor extends HTMLElement {
       this._updateFloors({ include_unassigned: !!e.target.checked });
     });
 
+    this.shadowRoot.getElementById("attic-area-select")?.addEventListener("change", (e) => {
+      this._updateFloors({ attic_area: e.target.value });
+    });
+
     // YAML/JSON fallback
     this.shadowRoot.getElementById("refresh-yaml-btn")?.addEventListener("click", () => {
       this._refreshYamlPreview(true);
@@ -1809,6 +1865,8 @@ class HouseTempCardEditor extends HTMLElement {
     const includeToggle = this.shadowRoot.getElementById("toggle-include-unassigned");
     if (includeToggle) includeToggle.checked = !!this._config.floors?.include_unassigned;
 
+    this._syncAtticSelect();
+
     const sig = this._getFloorsSig();
     if (sig !== this._lastFloorsSig) {
       this._lastFloorsSig = sig;
@@ -1816,6 +1874,29 @@ class HouseTempCardEditor extends HTMLElement {
     }
 
     this._refreshYamlPreview();
+  }
+
+  _syncAtticSelect() {
+    const sel = this.shadowRoot.getElementById("attic-area-select");
+    if (!sel) return;
+    const floors = getHassFloors(this._hass);
+    const floorName = (id) => floors.find((f) => f.floor_id === id)?.name || "No floor";
+    const areas = getHassAreas(this._hass).slice().sort((a, b) => {
+      const fa = floorName(a.floor_id);
+      const fb = floorName(b.floor_id);
+      return fa.localeCompare(fb) || String(a.name || a.area_id).localeCompare(String(b.name || b.area_id));
+    });
+    const current = this._config?.floors?.attic_area || "";
+    const options = [`<option value="">None (use top floor average)</option>`];
+    for (const area of areas) {
+      const selected = area.area_id === current ? " selected" : "";
+      options.push(`<option value="${escapeHtml(area.area_id)}"${selected}>${escapeHtml(`${floorName(area.floor_id)} / ${area.name || area.area_id}`)}</option>`);
+    }
+    if (current && !areas.some((a) => a.area_id === current)) {
+      options.push(`<option value="${escapeHtml(current)}" selected>${escapeHtml(current)} (not found in HA)</option>`);
+    }
+    sel.innerHTML = options.join("");
+    sel.value = current;
   }
 
   _getFloorsSig() {
@@ -1836,17 +1917,19 @@ class HouseTempCardEditor extends HTMLElement {
       hidden_areas: fc.hidden_areas || [],
       order: fc.order || [],
       area_order: fc.area_order || [],
+      attic_area: fc.attic_area || "",
       shape,
     })}`;
   }
 
-  _renderHassAreaRow(floorId, area, areaOverride, resolved, hidden, isFirst, isLast) {
+  _renderHassAreaRow(floorId, area, areaOverride, resolved, hidden, isFirst, isLast, isAttic = false) {
     const key = `${floorId}|${area.area_id}`;
     const name = (areaOverride?.name || "").replace(/"/g, "&quot;");
     const entity = (areaOverride?.entity || "").replace(/"/g, "&quot;");
     const humidityEntity = (areaOverride?.humidity_entity || "").replace(/"/g, "&quot;");
     return `
-      <div class="room-card${hidden ? " is-hidden" : ""}">
+      <div class="room-card${hidden ? " is-hidden" : ""}"${isAttic ? ' data-attic-room="true"' : ""}>
+        ${isAttic ? `<div class="section-hint" style="margin:0;">Shown in the roof (attic).</div>` : ""}
         <div class="room-card-top">
           <input class="native-input room-name-input" type="text" value="${name}"
             placeholder="${escapeHtml(area.name || area.area_id)} (from Home Assistant)"
@@ -1902,6 +1985,7 @@ class HouseTempCardEditor extends HTMLElement {
           hiddenAreas.has(area.area_id) || !!floorOverride?.areas?.[area.area_id]?.hidden,
           idx === 0,
           idx === areas.length - 1,
+          this._config.floors?.attic_area === area.area_id,
         )).join("")
       : `<div class="empty-rooms">No rooms/areas assigned to this floor in Home Assistant.</div>`;
     return `
@@ -1953,6 +2037,7 @@ class HouseTempCardEditor extends HTMLElement {
     const areas = getHassAreas(this._hass);
     const house = resolveRegistryHouse(this._hass, this._config);
     const resolvedByKey = new Map(house.rooms.map((r) => [r.key, r]));
+    if (house.attic) resolvedByKey.set(house.attic.key, house.attic);
     const fc = this._config.floors || {};
     const overrides = fc.overrides || {};
     const hiddenFloors = new Set(fc.hidden || []);

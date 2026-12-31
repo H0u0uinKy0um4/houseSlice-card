@@ -26,10 +26,10 @@ function layoutSingleRow(rooms, shell, gap = 4, pad = 5) {
   return cells;
 }
 
-export function buildChimney(anchor, midTrack) {
+export function buildChimney(anchor, midTrack, positionRatio = 0.72) {
   if (!anchor || !midTrack) return null;
   const chimneyW = 14;
-  const chimneyX = midTrack.x + midTrack.w * 0.72;
+  const chimneyX = midTrack.x + midTrack.w * positionRatio;
   const slopeT = (chimneyX + chimneyW / 2 - (midTrack.x + midTrack.w / 2)) / (midTrack.w / 2 + 6);
   const slopeY = anchor.y + 2 + slopeT * anchor.h;
   const chimneyY = Math.max(4, slopeY - 24);
@@ -76,11 +76,12 @@ function truncateLabel(label, max = 14) {
 export function solveFloorsLayout(house, config, opts = {}) {
   const floors = house?.floors || [];
   const allRooms = house?.rooms || [];
+  const attic = house?.attic || null;
   const U = 92;
   const MIN_TRACK = 260;
   const MAX_TRACK = 960;
   const GUTTER = 82;
-  const ROOF_H = 72;
+  const ROOF_H = attic ? 108 : 72;
   const FLOOR_H = 72;
   const BASEMENT_H = 66;
   const UNASSIGNED_H = 64;
@@ -131,6 +132,19 @@ export function solveFloorsLayout(house, config, opts = {}) {
     y += h;
   });
 
+  if (attic) {
+    const tileW = Math.min(roofAnchor.w * 0.5, 420);
+    const tileH = roofAnchor.h * 0.42;
+    rooms.push({
+      ...attic,
+      index: 0,
+      x: roofAnchor.x + (roofAnchor.w - tileW) / 2,
+      y: roofAnchor.y + roofAnchor.h * 0.46,
+      w: tileW,
+      h: tileH,
+    });
+  }
+
   const totalH = y + 10;
   const groundShell = shells.find((s) => s.id === "ground");
   const datum = groundShell
@@ -151,9 +165,10 @@ export function solveFloorsLayout(house, config, opts = {}) {
     meta: {
       datum,
       levelTags,
-      chimney: buildChimney(roofAnchor, { x: GUTTER, w: midW }),
+      chimney: buildChimney(roofAnchor, { x: GUTTER, w: midW }, attic ? 0.78 : 0.72),
       roofStyle: opts.roofStyle || getThermalStyle(null, config?.thresholds),
       roofLabel: null,
+      hasAttic: !!attic,
       totalW, totalH,
     },
   };

@@ -100,6 +100,9 @@ export function resolveRegistryHouse(hass, config) {
   const overrides = fc.overrides || {};
   const floorsConfigOrder = fc.order || [];
   const globalAreaOrder = fc.area_order || [];
+  const atticAreaId = typeof fc.attic_area === "string" ? fc.attic_area.trim() : "";
+  const allAreas = getHassAreas(hass);
+  const atticArea = atticAreaId ? allAreas.find((a) => a.area_id === atticAreaId) || null : null;
 
   const allFloors = sortFloors(getHassFloors(hass), floorsConfigOrder);
   const floors = [];
@@ -110,8 +113,11 @@ export function resolveRegistryHouse(hass, config) {
     const fOverride = overrides[floor.floor_id] || {};
     if (fOverride.hidden) continue;
 
-    const floorAreas = getHassAreas(hass).filter(
-      (a) => a.floor_id === floor.floor_id && !hiddenAreas.has(a.area_id) && !fOverride.areas?.[a.area_id]?.hidden
+    const floorAreas = allAreas.filter(
+      (a) => a.floor_id === floor.floor_id
+        && a.area_id !== atticAreaId
+        && !hiddenAreas.has(a.area_id)
+        && !fOverride.areas?.[a.area_id]?.hidden
     );
     const areaSpecs = floorAreas.map((area) => makeAreaSpec(hass, floor.floor_id, area, fOverride.areas?.[area.area_id]));
     const ordered = sortAreaSpecs(areaSpecs, fOverride.area_order || globalAreaOrder);
@@ -127,8 +133,10 @@ export function resolveRegistryHouse(hass, config) {
   }
 
   if (fc.include_unassigned) {
-    const unassignedAreas = getHassAreas(hass).filter(
-      (a) => (!a.floor_id || !allFloors.some((f) => f.floor_id === a.floor_id)) && !hiddenAreas.has(a.area_id)
+    const unassignedAreas = allAreas.filter(
+      (a) => (!a.floor_id || !allFloors.some((f) => f.floor_id === a.floor_id))
+        && a.area_id !== atticAreaId
+        && !hiddenAreas.has(a.area_id)
     );
     const areaSpecs = [];
     for (const area of unassignedAreas) {
@@ -150,7 +158,17 @@ export function resolveRegistryHouse(hass, config) {
     }
   }
 
-  return { floors, rooms };
+  let attic = null;
+  if (atticArea) {
+    const floorId = atticArea.floor_id || UNASSIGNED_FLOOR_ID;
+    const areaOverride = overrides[floorId]?.areas?.[atticArea.area_id]
+      || overrides[UNASSIGNED_FLOOR_ID]?.areas?.[atticArea.area_id]
+      || overrides[atticArea.area_id];
+    attic = makeAreaSpec(hass, floorId, atticArea, areaOverride);
+    attic.isAttic = true;
+  }
+
+  return { floors, rooms, attic };
 }
 
 let registryCache = {

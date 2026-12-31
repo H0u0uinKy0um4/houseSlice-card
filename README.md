@@ -10,7 +10,8 @@ A custom Home Assistant Lovelace card that draws an adaptive 2D side-elevation c
   1. an explicit config override,
   2. the area's `temperature_entity_id` / `humidity_entity_id` (set in HA's Area registry),
   3. a `sensor` entity with `device_class: temperature` / `humidity` assigned to the area via the entity or device registry (hidden entities skipped).
-- **Visual editor**: shows your real HA floors and areas with show/hide toggles, floor reordering, room position reordering per floor, name overrides, sensor pickers, and an "include areas without a floor" option. Includes a raw JSON fallback.
+- **Attic / roof room**: optionally pick any HA area to render inside the roof. Its temperature drives the roof color and clicking it opens more-info; when unset, the roof uses the top floor average.
+- **Visual editor**: shows your real HA floors and areas with show/hide toggles, floor reordering, room position reordering per floor, an attic/roof room picker, name overrides, sensor pickers, and an "include areas without a floor" option. Includes a raw JSON fallback.
 - **Thermal color coding**: subtle top-to-bottom gradient + crisp border per room based on configurable thresholds.
   - Cold: `< cold`
   - Comfort: `cold` to `comfort`
@@ -78,6 +79,7 @@ floors:
   hidden_areas: []      # area_ids to hide
   order: []             # floor_ids in display order (top to bottom)
   area_order: []        # area_ids in display order within each floor
+  attic_area: attic     # area_id rendered in the roof (optional)
   overrides:
     ground_floor:
       name: Main Floor
@@ -99,6 +101,7 @@ floors:
 | `floors.hidden_areas` | list | `[]` | HA `area_id`s to hide |
 | `floors.order` | list | `[]` | HA `floor_id`s in top-to-bottom order (otherwise sorted by HA floor level) |
 | `floors.area_order` | list | `[]` | HA `area_id`s in left-to-right order within a floor |
+| `floors.attic_area` | string | `""` | HA `area_id` rendered inside the roof instead of its floor row. Its temperature colors the roof; empty = top floor average. |
 | `floors.overrides.<floor_id>.name` | string | HA floor name | Floor label override |
 | `floors.overrides.<floor_id>.hidden` | boolean | `false` | Hide this floor |
 | `floors.overrides.<floor_id>.area_order` | list | `[]` | Per-floor room/area order (left to right) |
@@ -107,7 +110,9 @@ floors:
 | `floors.overrides.<floor_id>.areas.<area_id>.humidity_entity` | string | auto-discovered | Humidity sensor entity override |
 | `floors.overrides.<floor_id>.areas.<area_id>.hidden` | boolean | `false` | Hide this area |
 
-Top-level shorthands `floor_order`, `hidden_floors`, `hidden_areas`, and `include_unassigned_areas` are also accepted for `floors.order`, `floors.hidden`, `floors.hidden_areas`, and `floors.include_unassigned`.
+Top-level shorthands `floor_order`, `hidden_floors`, `hidden_areas`, `include_unassigned_areas`, and `attic_area` are also accepted for `floors.order`, `floors.hidden`, `floors.hidden_areas`, `floors.include_unassigned`, and `floors.attic_area`.
+
+The attic area is excluded from its floor's room row while shown in the roof, and its temperature/humidity sensor overrides are configured via `floors.overrides.<its_floor_id>.areas.<area_id>` as usual (the editor shows its sensor pickers in the floor list).
 
 ## Development
 

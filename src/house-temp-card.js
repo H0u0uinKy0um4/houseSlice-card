@@ -64,6 +64,10 @@ export class HouseTempCard extends HTMLElement {
       if (room.entity) ids.add(room.entity);
       if (room.humidity_entity) ids.add(room.humidity_entity);
     }
+    if (house.attic) {
+      if (house.attic.entity) ids.add(house.attic.entity);
+      if (house.attic.humidity_entity) ids.add(house.attic.humidity_entity);
+    }
     const prefix = `hass|${getRegistrySignature(this._hass)}|`;
     return prefix + [...ids]
       .map((id) => {
@@ -245,14 +249,20 @@ export class HouseTempCard extends HTMLElement {
     const outside = getEntityDisplay(this._hass, this._config.outside_entity, this._config.temperature_unit || "°C");
     const house = resolveRegistryHouse(this._hass, this._config);
     house.rooms = house.rooms.map((r) => this._hydrateSpec(r));
+    if (house.attic) house.attic = this._hydrateSpec(house.attic);
 
     const thresholds = this._config.thresholds;
-    const topFloorId = house.floors[0]?.id;
-    const vals = house.rooms
-      .filter((r) => r.floorId === topFloorId && typeof r.value === "number")
-      .map((r) => r.value);
-    const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
-    const roofStyle = getThermalStyle(avg, thresholds);
+    let roofStyle;
+    if (house.attic) {
+      roofStyle = getThermalStyle(house.attic.value, thresholds);
+    } else {
+      const topFloorId = house.floors[0]?.id;
+      const vals = house.rooms
+        .filter((r) => r.floorId === topFloorId && typeof r.value === "number")
+        .map((r) => r.value);
+      const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+      roofStyle = getThermalStyle(avg, thresholds);
+    }
 
     const model = solveFloorsLayout(house, this._config, { roofStyle });
 

@@ -228,6 +228,11 @@ export class HouseTempCardEditor extends HTMLElement {
             <h3 class="section-title">Home Assistant Floors &amp; Rooms</h3>
           </div>
           <p class="section-hint">Floors and rooms are read automatically from Home Assistant (Settings → Areas &amp; Zones). Use the arrows to change room position on a floor. Temperature and humidity sensors are auto-detected from each area's sensor setting and its assigned entities.</p>
+          <div class="field" style="max-width:420px;">
+            <label for="attic-area-select">Attic / roof room (optional)</label>
+            <select id="attic-area-select" aria-label="Attic / roof room"></select>
+            <div class="section-hint" style="margin:0;">Shown inside the roof instead of its floor row. Its temperature sets the roof color; when none is selected the roof uses the top floor average.</div>
+          </div>
           <label class="toggle-pill">
             <input type="checkbox" id="toggle-include-unassigned" />
             Include areas without a floor
@@ -296,6 +301,10 @@ export class HouseTempCardEditor extends HTMLElement {
       this._updateFloors({ include_unassigned: !!e.target.checked });
     });
 
+    this.shadowRoot.getElementById("attic-area-select")?.addEventListener("change", (e) => {
+      this._updateFloors({ attic_area: e.target.value });
+    });
+
     // YAML/JSON fallback
     this.shadowRoot.getElementById("refresh-yaml-btn")?.addEventListener("click", () => {
       this._refreshYamlPreview(true);
@@ -328,6 +337,8 @@ export class HouseTempCardEditor extends HTMLElement {
     const includeToggle = this.shadowRoot.getElementById("toggle-include-unassigned");
     if (includeToggle) includeToggle.checked = !!this._config.floors?.include_unassigned;
 
+    this._syncAtticSelect();
+
     const sig = this._getFloorsSig();
     if (sig !== this._lastFloorsSig) {
       this._lastFloorsSig = sig;
@@ -335,6 +346,29 @@ export class HouseTempCardEditor extends HTMLElement {
     }
 
     this._refreshYamlPreview();
+  }
+
+  _syncAtticSelect() {
+    const sel = this.shadowRoot.getElementById("attic-area-select");
+    if (!sel) return;
+    const floors = getHassFloors(this._hass);
+    const floorName = (id) => floors.find((f) => f.floor_id === id)?.name || "No floor";
+    const areas = getHassAreas(this._hass).slice().sort((a, b) => {
+      const fa = floorName(a.floor_id);
+      const fb = floorName(b.floor_id);
+      return fa.localeCompare(fb) || String(a.name || a.area_id).localeCompare(String(b.name || b.area_id));
+    });
+    const current = this._config?.floors?.attic_area || "";
+    const options = [`<option value="">None (use top floor average)</option>`];
+    for (const area of areas) {
+      const selected = area.area_id === current ? " selected" : "";
+      options.push(`<option value="${escapeHtml(area.area_id)}"${selected}>${escapeHtml(`${floorName(area.floor_id)} / ${area.name || area.area_id}`)}</option>`);
+    }
+    if (current && !areas.some((a) => a.area_id === current)) {
+      options.push(`<option value="${escapeHtml(current)}" selected>${escapeHtml(current)} (not found in HA)</option>`);
+    }
+    sel.innerHTML = options.join("");
+    sel.value = current;
   }
 
   _getFloorsSig() {
@@ -355,17 +389,19 @@ export class HouseTempCardEditor extends HTMLElement {
       hidden_areas: fc.hidden_areas || [],
       order: fc.order || [],
       area_order: fc.area_order || [],
+      attic_area: fc.attic_area || "",
       shape,
     })}`;
   }
 
-  _renderHassAreaRow(floorId, area, areaOverride, resolved, hidden, isFirst, isLast) {
+  _renderHassAreaRow(floorId, area, areaOverride, resolved, hidden, isFirst, isLast, isAttic = false) {
     const key = `${floorId}|${area.area_id}`;
     const name = (areaOverride?.name || "").replace(/"/g, "&quot;");
     const entity = (areaOverride?.entity || "").replace(/"/g, "&quot;");
     const humidityEntity = (areaOverride?.humidity_entity || "").replace(/"/g, "&quot;");
     return `
-      <div class="room-card${hidden ? " is-hidden" : ""}">
+      <div class="room-card${hidden ? " is-hidden" : ""}"${isAttic ? ' data-attic-room="true"' : ""}>
+        ${isAttic ? `<div class="section-hint" style="margin:0;">Shown in the roof (attic).</div>` : ""}
         <div class="room-card-top">
           <input class="native-input room-name-input" type="text" value="${name}"
             placeholder="${escapeHtml(area.name || area.area_id)} (from Home Assistant)"
@@ -421,6 +457,7 @@ export class HouseTempCardEditor extends HTMLElement {
           hiddenAreas.has(area.area_id) || !!floorOverride?.areas?.[area.area_id]?.hidden,
           idx === 0,
           idx === areas.length - 1,
+          this._config.floors?.attic_area === area.area_id,
         )).join("")
       : `<div class="empty-rooms">No rooms/areas assigned to this floor in Home Assistant.</div>`;
     return `
@@ -472,6 +509,7 @@ export class HouseTempCardEditor extends HTMLElement {
     const areas = getHassAreas(this._hass);
     const house = resolveRegistryHouse(this._hass, this._config);
     const resolvedByKey = new Map(house.rooms.map((r) => [r.key, r]));
+    if (house.attic) resolvedByKey.set(house.attic.key, house.attic);
     const fc = this._config.floors || {};
     const overrides = fc.overrides || {};
     const hiddenFloors = new Set(fc.hidden || []);

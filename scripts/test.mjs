@@ -38,6 +38,7 @@ assert.deepEqual(cfg.floors, {
   hidden_areas: [],
   area_order: [],
   order: [],
+  attic_area: "",
   overrides: {},
 });
 assert.equal("rooms" in cfg, false);
@@ -54,6 +55,7 @@ const floorsCfg = normalizeFloorsConfig({
   include_unassigned: true,
   hidden: ["basement"],
   order: ["upper_floor", "ground_floor"],
+  attic_area: "bedroom",
   overrides: {
     ground_floor: {
       name: "Main",
@@ -66,7 +68,11 @@ assert.equal(floorsCfg.include_unassigned, true);
 assert.deepEqual(floorsCfg.hidden, ["basement"]);
 assert.deepEqual(floorsCfg.order, ["upper_floor", "ground_floor"]);
 assert.equal(floorsCfg.overrides.ground_floor.areas.kitchen.name, "Kitchen");
+assert.equal(floorsCfg.attic_area, "bedroom");
 assert.equal("size" in (floorsCfg.overrides.ground_floor.areas.kitchen || {}), false);
+
+// Top-level shorthand accepted
+assert.equal(normalizeConfig({ attic_area: "bedroom" }).floors.attic_area, "bedroom");
 
 // --- Thermal / stats / entity display ---
 const cold = getThermalStyle(10, cfg.thresholds);
@@ -178,6 +184,34 @@ const areaOrdered = resolveRegistryHouse(hass, normalizeConfig({
 }));
 assert.deepEqual(areaOrdered.floors.find((f) => f.id === "ground_floor").areaIds, ["living", "kitchen"]);
 assert.deepEqual(areaOrdered.rooms.filter((r) => r.floorId === "ground_floor").map((r) => r.areaId), ["living", "kitchen"]);
+
+// Explicit attic area: removed from its floor row, exposed as house.attic
+const atticHouse = resolveRegistryHouse(hass, normalizeConfig({ floors: { attic_area: "bedroom" } }));
+assert.equal(atticHouse.attic.areaId, "bedroom");
+assert.equal(atticHouse.attic.name, "Bedroom");
+assert.equal(atticHouse.attic.entity, "sensor.bedroom_climate_temperature");
+assert.equal(atticHouse.attic.isAttic, true);
+assert.equal(atticHouse.rooms.some((r) => r.areaId === "bedroom"), false);
+assert.deepEqual(atticHouse.floors.find((f) => f.id === "upper_floor").areaIds, []);
+
+// Unknown attic area falls back to null
+assert.equal(resolveRegistryHouse(hass, normalizeConfig({ floors: { attic_area: "nope" } })).attic, null);
+assert.equal(resolveRegistryHouse(hass, cfg).attic, null);
+
+// Attic tile is placed inside the roof region, above the first floor band
+const atticModel = solveFloorsLayout(atticHouse, cfg, { roofStyle: getThermalStyle(19.8, cfg.thresholds) });
+const atticTile = atticModel.rooms.find((r) => r.areaId === "bedroom");
+assert.ok(atticTile, "attic tile exists");
+const topShell = atticModel.shells.find((s) => s.kind !== "attic");
+assert.ok(atticTile.y + atticTile.h <= topShell.y + 0.01, "attic tile stays above floors");
+assert.ok(atticTile.x >= topShell.x && atticTile.x + atticTile.w <= topShell.x + topShell.w + 0.01, "attic tile inside house width");
+assert.equal(atticModel.meta.hasAttic, true);
+assert.equal(atticModel.shells.some((s) => s.kind === "attic"), false);
+
+// No attic => no extra tile, flag false
+const noAtticModel = solveFloorsLayout(house, cfg);
+assert.equal(noAtticModel.meta.hasAttic, false);
+assert.equal(noAtticModel.rooms.some((r) => r.areaId === "bedroom" && r.floorId === "upper_floor" && !r.isAttic), true);
 
 // Native layout solver
 const nativeModel = solveFloorsLayout(house, cfg);
@@ -333,10 +367,19 @@ assert.match(card.shadowRoot.innerHTML, /house-stage/);
 assert.match(card.shadowRoot.innerHTML, /Kitchen/);
 assert.match(card.shadowRoot.innerHTML, /Shed/); // include_unassigned true
 
+const atticCard = new Card();
+atticCard.setConfig({ title: "Attic Test", floors: { attic_area: "bedroom" } });
+atticCard.hass = hass;
+assert.match(atticCard.shadowRoot.innerHTML, /data-entity="sensor\.bedroom_climate_temperature"/);
+assert.match(atticCard.shadowRoot.innerHTML, /Bedroom/);
+assert.equal((atticCard.shadowRoot.innerHTML.match(/data-entity="sensor\.bedroom_climate_temperature"/g) || []).length, 1);
+
 const editor = new Editor();
 editor.setConfig({ title: "Editor Test" });
 editor.hass = hass;
 assert.match(editor.shadowRoot.innerHTML, /Home Assistant Floors/);
+assert.match(editor.shadowRoot.innerHTML, /attic-area-select/);
+assert.match(editor.shadowRoot.innerHTML, /Attic \/ roof room/);
 assert.doesNotMatch(editor.shadowRoot.innerHTML, /Structure \(Legacy Manual\)/);
 assert.doesNotMatch(editor.shadowRoot.innerHTML, /Layout Preset/);
 assert.doesNotMatch(editor.shadowRoot.innerHTML, /Room width/);

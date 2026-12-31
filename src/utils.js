@@ -82,6 +82,9 @@ export function normalizeFloorsConfig(input, config) {
     hidden_areas: stringArray(src.hidden_areas ?? c.hidden_areas),
     area_order: stringArray(src.area_order),
     order: stringArray(src.order ?? c.floor_order),
+    attic_area: typeof src.attic_area === "string"
+      ? src.attic_area.trim()
+      : (typeof c.attic_area === "string" ? c.attic_area.trim() : ""),
     overrides,
   };
 }

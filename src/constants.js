@@ -1,4 +1,4 @@
-export const CARD_VERSION = "3.0.0";
+export const CARD_VERSION = "3.1.0";
 export const CARD_BUILD_DATE = "2026-12-31";
 
 export const CARD_TAG = "house-temp-card";
@@ -10,6 +10,7 @@ export const DEFAULT_FLOORS_CONFIG = {
   hidden_areas: [],
   area_order: [],
   order: [],
+  attic_area: "",
   overrides: {},
 };
 
