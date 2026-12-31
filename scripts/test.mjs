@@ -449,6 +449,9 @@ card.hass = hass;
 assert.match(card.shadowRoot.innerHTML, /House Thermal Profile|Native Test/);
 assert.match(card.shadowRoot.innerHTML, /house-stage/);
 assert.match(card.shadowRoot.innerHTML, /--htc-ar:/);
+// Stage stays full width but height is capped independently so the card never overflows the viewport
+assert.match(card.shadowRoot.innerHTML, /max-height:\s*clamp\(240px,\s*56vh,\s*540px\)/);
+assert.match(card.shadowRoot.innerHTML, /preserveAspectRatio="none"/);
 assert.match(card.shadowRoot.innerHTML, /Kitchen/);
 assert.match(card.shadowRoot.innerHTML, /Shed/); // include_unassigned true
 

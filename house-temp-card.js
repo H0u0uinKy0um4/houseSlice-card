@@ -3,7 +3,7 @@
  * Source files live in ./src/ — run `npm run build` after editing.
  */
 /* --- src/constants.js --- */
-const CARD_VERSION = "3.3.0";
+const CARD_VERSION = "3.3.1";
 const CARD_BUILD_DATE = "2026-12-31";
 
 const CARD_TAG = "house-temp-card";
@@ -1311,7 +1311,7 @@ class HouseTempCard extends HTMLElement {
     const ar = (w / h).toFixed(4);
     return `
       <div class="house-stage" style="aspect-ratio:${w} / ${h}; --htc-ar:${ar};">
-        <svg class="house-geo" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMin meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <svg class="house-geo" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           ${shellSvg}
           ${chimney}
           ${roofSvg}
@@ -1424,6 +1424,8 @@ class HouseTempCard extends HTMLElement {
         position: relative;
         width: 100%;
         max-width: 100%;
+        /* Full width, but height stays capped so wide cards never push Sklep off-screen. */
+        max-height: clamp(240px, 56vh, 540px);
         margin: 0;
         container-type: inline-size;
       }
