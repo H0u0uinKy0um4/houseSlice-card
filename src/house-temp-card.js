@@ -214,6 +214,15 @@ export class HouseTempCard extends HTMLElement {
       const humBadge = rm.humidityDisplay
         ? `<span class="room-humidity">${escapeHtml(rm.humidityDisplay)}</span>`
         : "";
+      if (rm.isAttic) {
+        return `
+          <div class="attic-tile${clickable}"${title}${dataEntity}
+               style="${rectStyle(rm)}">
+            <div class="attic-tile-name" title="${escapeHtml(rm.name)}">${escapeHtml(rm.name)}</div>
+            <div class="attic-tile-temp ${rm.missing ? "is-missing" : ""}">${valueText}${humBadge ? ` ${humBadge}` : ""}</div>
+          </div>
+        `;
+      }
       return `
         <div class="room-tile${clickable}"${title}${dataEntity}
              style="${rectStyle(rm)}background:${style.gradient};border-color:${style.border};border-left-color:${style.border};">
@@ -412,6 +421,46 @@ export class HouseTempCard extends HTMLElement {
         font-size: clamp(9px, 1.4cqw, 11px);
         font-weight: 600;
         color: #94a3b8;
+        text-transform: capitalize;
+      }
+      .attic-tile {
+        position: absolute;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        padding: 0 6px;
+        box-sizing: border-box;
+        text-align: center;
+        overflow: hidden;
+        min-width: 0;
+        pointer-events: auto;
+        color: #fff;
+        text-shadow: 0 1px 5px rgba(0,0,0,0.75);
+        transition: filter 0.15s ease;
+      }
+      .attic-tile .attic-tile-name {
+        max-width: 100%;
+        font-size: clamp(10px, 1.4cqw, 13px);
+        font-weight: 600;
+        color: rgba(255,255,255,0.95);
+        line-height: 1.2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .attic-tile .attic-tile-temp {
+        font-size: clamp(14px, 2.2cqw, 19px);
+        font-weight: 700;
+        line-height: 1.1;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .attic-tile .attic-tile-temp.is-missing {
+        font-size: clamp(10px, 1.4cqw, 12px);
+        font-weight: 600;
+        color: #cbd5e1;
         text-transform: capitalize;
       }
       .clickable { cursor: pointer; }

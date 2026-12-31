@@ -37,10 +37,10 @@ export function buildChimney(anchor, midTrack, positionRatio = 0.72) {
   return { x: chimneyX, y: chimneyY, w: chimneyW, h: chimneyH };
 }
 
-export function makeRoofShapes(anchor, roofStyle) {
+export function makeRoofShapes(anchor, roofStyle, withInner = false) {
   const { x, y, w, h } = anchor;
   const poly = (pts) => pts.map((p) => p.map((n) => Number(n.toFixed(2))).join(",")).join(" ");
-  return [
+  const shapes = [
     {
       id: "main-roof",
       type: "polygon",
@@ -53,18 +53,34 @@ export function makeRoofShapes(anchor, roofStyle) {
       stroke: roofStyle?.border || "#64748b",
       strokeWidth: 1.5,
     },
-    {
-      id: "main-roof-cap",
-      type: "polyline",
-      points: poly([
-        [x - 6, y + h + 2],
-        [x + w / 2, y + 2],
-        [x + w + 6, y + h + 2],
-      ]),
-      stroke: "rgba(255,255,255,0.42)",
-      strokeWidth: 2.5,
-    },
   ];
+  if (withInner) {
+    // Subtle inset gable border so the attic room reads as part of the roof envelope.
+    shapes.push({
+      id: "main-roof-inner",
+      type: "polygon",
+      points: poly([
+        [x + w / 2, y + 12],
+        [x + w - 16, y + h - 8],
+        [x + 16, y + h - 8],
+      ]),
+      fill: "none",
+      stroke: "rgba(255,255,255,0.22)",
+      strokeWidth: 1,
+    });
+  }
+  shapes.push({
+    id: "main-roof-cap",
+    type: "polyline",
+    points: poly([
+      [x - 6, y + h + 2],
+      [x + w / 2, y + 2],
+      [x + w + 6, y + h + 2],
+    ]),
+    stroke: "rgba(255,255,255,0.42)",
+    strokeWidth: 2.5,
+  });
+  return shapes;
 }
 
 function truncateLabel(label, max = 14) {
@@ -119,7 +135,7 @@ export function solveFloorsLayout(house, config, opts = {}) {
 
   let y = 10;
   const roofAnchor = { id: "attic", zone: "attic", kind: "attic", x: GUTTER, y, w: midW, h: ROOF_H };
-  const roofs = makeRoofShapes(roofAnchor, opts.roofStyle || getThermalStyle(null, config?.thresholds));
+  const roofs = makeRoofShapes(roofAnchor, opts.roofStyle || getThermalStyle(null, config?.thresholds), !!attic);
   y += ROOF_H;
 
   const shells = [];
@@ -144,8 +160,8 @@ export function solveFloorsLayout(house, config, opts = {}) {
   });
 
   if (attic) {
-    // Keep the attic tile inside the roof triangle, clear of the chimney (at ~80% width).
-    const tileW = Math.min(roofAnchor.w * 0.34, 320);
+    // Attic label/value box: unboxed text centered inside the gable triangle, clear of the chimney (~80% width).
+    const tileW = Math.min(roofAnchor.w * 0.42, 360);
     const tileH = 48;
     rooms.push({
       ...attic,
@@ -162,11 +178,21 @@ export function solveFloorsLayout(house, config, opts = {}) {
   const datum = groundShell
     ? { y: groundShell.y + groundShell.h, left: GUTTER - 12, right: GUTTER + midW + 12 }
     : null;
-  const levelTags = shells.map((s) => ({
-    label: truncateLabel(s.floorName || (s.level < 0 ? `B${Math.abs(s.level)}` : `L${s.level}`)),
-    x: s.x - 8,
-    y: s.y + s.h / 2 + 3,
-  }));
+  const levelTags = [];
+  if (attic) {
+    levelTags.push({
+      label: truncateLabel(attic.name || "Attic"),
+      x: roofAnchor.x - 8,
+      y: roofAnchor.y + roofAnchor.h / 2 + 3,
+    });
+  }
+  for (const s of shells) {
+    levelTags.push({
+      label: truncateLabel(s.floorName || (s.level < 0 ? `B${Math.abs(s.level)}` : `L${s.level}`)),
+      x: s.x - 8,
+      y: s.y + s.h / 2 + 3,
+    });
+  }
 
   return {
     viewBox: { w: totalW, h: totalH },

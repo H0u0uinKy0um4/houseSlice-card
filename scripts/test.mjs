@@ -240,12 +240,18 @@ assert.equal(pudaHouse.attic.areaId, "puda");
 assert.equal(pudaHouse.attic.entity, "sensor.puda_temp");
 assert.equal(pudaHouse.floors.some((f) => f.id === "puda"), false);
 const pudaModel = solveFloorsLayout(pudaHouse, cfg, { roofStyle: getThermalStyle(17.3, cfg.thresholds) });
-assert.equal(pudaModel.meta.levelTags.some((t) => t.label === "Puda"), false);
 assert.equal(pudaModel.shells.some((s) => s.id === "floor-puda"), false);
+assert.ok(pudaModel.roofs.some((r) => r.id === "main-roof-inner"), "roof has inset gable border for attic");
+assert.equal(noAtticModel.roofs.some((r) => r.id === "main-roof-inner"), false);
 const pudaTile = pudaModel.rooms.find((r) => r.areaId === "puda");
 assert.ok(pudaTile, "attic tile rendered");
+assert.equal(pudaTile.isAttic, true);
 assert.ok(pudaTile.x + pudaTile.w < pudaModel.meta.chimney.x, "attic tile clear of chimney");
 const firstFloorShell = pudaModel.shells[0];
+const pudaTag = pudaModel.meta.levelTags.find((t) => t.label === "Puda");
+assert.ok(pudaTag, "attic left label present");
+assert.ok(pudaTag.y < firstFloorShell.y, "attic left label aligned with roof row, not a floor band");
+assert.ok(pudaTag.y > pudaTile.y && pudaTag.y < pudaTile.y + pudaTile.h, "attic label aligned with attic tile");
 assert.ok(pudaTile.y + pudaTile.h <= firstFloorShell.y, "attic tile above first floor band");
 assert.ok(pudaTile.x >= firstFloorShell.x && pudaTile.x + pudaTile.w <= firstFloorShell.x + firstFloorShell.w, "attic tile within house width");
 // Basement ("Sklep") still renders below ground
@@ -424,6 +430,7 @@ const atticCard = new Card();
 atticCard.setConfig({ title: "Attic Test", floors: { attic_area: "bedroom" } });
 atticCard.hass = hass;
 assert.match(atticCard.shadowRoot.innerHTML, /data-entity="sensor\.bedroom_climate_temperature"/);
+assert.match(atticCard.shadowRoot.innerHTML, /attic-tile/);
 assert.match(atticCard.shadowRoot.innerHTML, /Bedroom/);
 assert.equal((atticCard.shadowRoot.innerHTML.match(/data-entity="sensor\.bedroom_climate_temperature"/g) || []).length, 1);
 

@@ -3,7 +3,7 @@
  * Source files live in ./src/ — run `npm run build` after editing.
  */
 /* --- src/constants.js --- */
-const CARD_VERSION = "3.1.2";
+const CARD_VERSION = "3.2.0";
 const CARD_BUILD_DATE = "2026-12-31";
 
 const CARD_TAG = "house-temp-card";
@@ -484,10 +484,10 @@ function buildChimney(anchor, midTrack, positionRatio = 0.72) {
   return { x: chimneyX, y: chimneyY, w: chimneyW, h: chimneyH };
 }
 
-function makeRoofShapes(anchor, roofStyle) {
+function makeRoofShapes(anchor, roofStyle, withInner = false) {
   const { x, y, w, h } = anchor;
   const poly = (pts) => pts.map((p) => p.map((n) => Number(n.toFixed(2))).join(",")).join(" ");
-  return [
+  const shapes = [
     {
       id: "main-roof",
       type: "polygon",
@@ -500,18 +500,34 @@ function makeRoofShapes(anchor, roofStyle) {
       stroke: roofStyle?.border || "#64748b",
       strokeWidth: 1.5,
     },
-    {
-      id: "main-roof-cap",
-      type: "polyline",
-      points: poly([
-        [x - 6, y + h + 2],
-        [x + w / 2, y + 2],
-        [x + w + 6, y + h + 2],
-      ]),
-      stroke: "rgba(255,255,255,0.42)",
-      strokeWidth: 2.5,
-    },
   ];
+  if (withInner) {
+    // Subtle inset gable border so the attic room reads as part of the roof envelope.
+    shapes.push({
+      id: "main-roof-inner",
+      type: "polygon",
+      points: poly([
+        [x + w / 2, y + 12],
+        [x + w - 16, y + h - 8],
+        [x + 16, y + h - 8],
+      ]),
+      fill: "none",
+      stroke: "rgba(255,255,255,0.22)",
+      strokeWidth: 1,
+    });
+  }
+  shapes.push({
+    id: "main-roof-cap",
+    type: "polyline",
+    points: poly([
+      [x - 6, y + h + 2],
+      [x + w / 2, y + 2],
+      [x + w + 6, y + h + 2],
+    ]),
+    stroke: "rgba(255,255,255,0.42)",
+    strokeWidth: 2.5,
+  });
+  return shapes;
 }
 
 function truncateLabel(label, max = 14) {
@@ -566,7 +582,7 @@ function solveFloorsLayout(house, config, opts = {}) {
 
   let y = 10;
   const roofAnchor = { id: "attic", zone: "attic", kind: "attic", x: GUTTER, y, w: midW, h: ROOF_H };
-  const roofs = makeRoofShapes(roofAnchor, opts.roofStyle || getThermalStyle(null, config?.thresholds));
+  const roofs = makeRoofShapes(roofAnchor, opts.roofStyle || getThermalStyle(null, config?.thresholds), !!attic);
   y += ROOF_H;
 
   const shells = [];
@@ -591,8 +607,8 @@ function solveFloorsLayout(house, config, opts = {}) {
   });
 
   if (attic) {
-    // Keep the attic tile inside the roof triangle, clear of the chimney (at ~80% width).
-    const tileW = Math.min(roofAnchor.w * 0.34, 320);
+    // Attic label/value box: unboxed text centered inside the gable triangle, clear of the chimney (~80% width).
+    const tileW = Math.min(roofAnchor.w * 0.42, 360);
     const tileH = 48;
     rooms.push({
       ...attic,
@@ -609,11 +625,21 @@ function solveFloorsLayout(house, config, opts = {}) {
   const datum = groundShell
     ? { y: groundShell.y + groundShell.h, left: GUTTER - 12, right: GUTTER + midW + 12 }
     : null;
-  const levelTags = shells.map((s) => ({
-    label: truncateLabel(s.floorName || (s.level < 0 ? `B${Math.abs(s.level)}` : `L${s.level}`)),
-    x: s.x - 8,
-    y: s.y + s.h / 2 + 3,
-  }));
+  const levelTags = [];
+  if (attic) {
+    levelTags.push({
+      label: truncateLabel(attic.name || "Attic"),
+      x: roofAnchor.x - 8,
+      y: roofAnchor.y + roofAnchor.h / 2 + 3,
+    });
+  }
+  for (const s of shells) {
+    levelTags.push({
+      label: truncateLabel(s.floorName || (s.level < 0 ? `B${Math.abs(s.level)}` : `L${s.level}`)),
+      x: s.x - 8,
+      y: s.y + s.h / 2 + 3,
+    });
+  }
 
   return {
     viewBox: { w: totalW, h: totalH },
@@ -1253,6 +1279,15 @@ class HouseTempCard extends HTMLElement {
       const humBadge = rm.humidityDisplay
         ? `<span class="room-humidity">${escapeHtml(rm.humidityDisplay)}</span>`
         : "";
+      if (rm.isAttic) {
+        return `
+          <div class="attic-tile${clickable}"${title}${dataEntity}
+               style="${rectStyle(rm)}">
+            <div class="attic-tile-name" title="${escapeHtml(rm.name)}">${escapeHtml(rm.name)}</div>
+            <div class="attic-tile-temp ${rm.missing ? "is-missing" : ""}">${valueText}${humBadge ? ` ${humBadge}` : ""}</div>
+          </div>
+        `;
+      }
       return `
         <div class="room-tile${clickable}"${title}${dataEntity}
              style="${rectStyle(rm)}background:${style.gradient};border-color:${style.border};border-left-color:${style.border};">
@@ -1451,6 +1486,46 @@ class HouseTempCard extends HTMLElement {
         font-size: clamp(9px, 1.4cqw, 11px);
         font-weight: 600;
         color: #94a3b8;
+        text-transform: capitalize;
+      }
+      .attic-tile {
+        position: absolute;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        padding: 0 6px;
+        box-sizing: border-box;
+        text-align: center;
+        overflow: hidden;
+        min-width: 0;
+        pointer-events: auto;
+        color: #fff;
+        text-shadow: 0 1px 5px rgba(0,0,0,0.75);
+        transition: filter 0.15s ease;
+      }
+      .attic-tile .attic-tile-name {
+        max-width: 100%;
+        font-size: clamp(10px, 1.4cqw, 13px);
+        font-weight: 600;
+        color: rgba(255,255,255,0.95);
+        line-height: 1.2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .attic-tile .attic-tile-temp {
+        font-size: clamp(14px, 2.2cqw, 19px);
+        font-weight: 700;
+        line-height: 1.1;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .attic-tile .attic-tile-temp.is-missing {
+        font-size: clamp(10px, 1.4cqw, 12px);
+        font-weight: 600;
+        color: #cbd5e1;
         text-transform: capitalize;
       }
       .clickable { cursor: pointer; }
