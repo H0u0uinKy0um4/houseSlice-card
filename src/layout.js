@@ -96,7 +96,7 @@ export function solveFloorsLayout(house, config, opts = {}) {
   const U = 92;
   const MIN_TRACK = 260;
   const MAX_TRACK = 960;
-  const GUTTER = 82;
+  const RIGHT_PAD = 14;
   const ROOF_H = attic ? 92 : 72;
   const FLOOR_H = 72;
   const BASEMENT_H = 66;
@@ -105,7 +105,7 @@ export function solveFloorsLayout(house, config, opts = {}) {
   if (floors.length === 0) {
     return {
       viewBox: { w: 320, h: 40 },
-      tracks: { mid: { x: GUTTER, w: 160 } },
+      tracks: { mid: { x: 0, w: 160 } },
       shells: [],
       roofs: [],
       rooms: [],
@@ -118,16 +118,25 @@ export function solveFloorsLayout(house, config, opts = {}) {
   if (visibleFloors.length === 0) {
     return {
       viewBox: { w: 320, h: 40 },
-      tracks: { mid: { x: GUTTER, w: 160 } },
+      tracks: { mid: { x: 0, w: 160 } },
       shells: [],
       roofs: [],
       rooms: [],
       meta: { empty: true, datum: null, levelTags: [], chimney: null, roofStyle: null, roofLabel: null, hasAttic: false, totalW: 320, totalH: 40 },
     };
   }
+  // Compact auto-sized label column on the left; house uses all remaining width (tiny right pad for datum ticks).
+  const labelSamples = [];
+  if (attic) labelSamples.push(attic.name || "Attic");
+  for (const floor of visibleFloors) {
+    labelSamples.push(floor.name || (floor.level < 0 ? `B${Math.abs(floor.level)}` : `L${floor.level}`));
+  }
+  const maxLabelLen = Math.max(4, ...labelSamples.map((l) => truncateLabel(l).length));
+  const GUTTER = clampNum(Math.round(maxLabelLen * 5.4 + 10), 36, 86);
+
   const bandWidth = (floor) => clampNum(Math.max(1, roomsForFloor(floor).length) * U, MIN_TRACK, MAX_TRACK);
   const midW = clampNum(Math.max(...visibleFloors.map(bandWidth), MIN_TRACK), MIN_TRACK, MAX_TRACK);
-  const totalW = GUTTER * 2 + midW;
+  const totalW = GUTTER + midW + RIGHT_PAD;
 
   let groundIdx = -1;
   visibleFloors.forEach((f, i) => { if (!f.isUnassigned && f.level >= 0) groundIdx = i; });

@@ -7,14 +7,12 @@ const GENERAL_SCHEMA = [
   { name: "title", selector: { text: {} } },
   { name: "outside_entity", selector: { entity: { domain: "sensor" } } },
   { name: "temperature_unit", selector: { text: {} } },
-  { name: "max_width", selector: { number: { min: 0, max: 4000, step: 10, mode: "box", unit_of_measurement: "px" } } },
 ];
 
 const GENERAL_LABELS = {
   title: "Card Title",
   outside_entity: "Outside Temperature Sensor (optional)",
   temperature_unit: "Temperature Unit Override (optional, e.g. °C)",
-  max_width: "Maximum width in px (0 = full width)",
 };
 
 const THRESHOLD_SCHEMA = [
@@ -324,7 +322,6 @@ export class HouseTempCardEditor extends HTMLElement {
         title: this._config.title || "",
         outside_entity: this._config.outside_entity || "",
         temperature_unit: this._config.temperature_unit || "",
-        max_width: this._config.max_width || 0,
       };
     }
 

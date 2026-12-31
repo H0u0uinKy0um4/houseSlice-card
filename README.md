@@ -5,7 +5,7 @@ A custom Home Assistant Lovelace card that draws an adaptive 2D side-elevation c
 ## Features
 
 - **Native HA Floors & Rooms**: automatically builds one horizontal band per floor from `hass.floors` / `hass.areas`, ordered top-to-bottom by floor level, with a pitched roof above the top floor and a ground datum at the ground floor.
-- **Consistent layout**: all floor bands share the same house width/coordinate space (no per-floor width drift), so roof, floors, and ground line stay aligned.
+- **Consistent layout**: all floor bands share the same house width/coordinate space (no per-floor width drift), so roof, floors, and ground line stay aligned. The diagram stretches to the full card inner width with a compact auto-sized left label column and fluid room tiles.
 - **Automatic sensor discovery**: for each area, resolves the temperature (and optional humidity) sensor from:
   1. an explicit config override,
   2. the area's `temperature_entity_id` / `humidity_entity_id` (set in HA's Area registry),
@@ -62,7 +62,6 @@ thresholds:
 | `title` | string | `House Thermal Profile` | Card title |
 | `outside_entity` | string | `""` | Optional outdoor temperature sensor entity |
 | `temperature_unit` | string | `""` | Optional unit override (normally taken from entity) |
-| `max_width` | number | `0` | Optional maximum card width in px (`0` = full width) |
 | `thresholds.cold` | number | `18` | Below this is cold (blue) |
 | `thresholds.comfort` | number | `22.5` | Up to this is comfort (green) |
 | `thresholds.warm` | number | `25` | Up to this is warm (amber); above is hot (red) |

@@ -97,7 +97,6 @@ export function normalizeConfig(config) {
     subtitle: typeof c.subtitle === "string" ? c.subtitle : "",
     outside_entity: typeof c.outside_entity === "string" ? c.outside_entity.trim() : "",
     temperature_unit: typeof c.temperature_unit === "string" ? c.temperature_unit : "",
-    max_width: Number.isFinite(Number(c.max_width)) && Number(c.max_width) > 0 ? Math.round(Number(c.max_width)) : 0,
     thresholds: normalizeThresholds(c.thresholds),
     floors: normalizeFloorsConfig(c.floors, c),
   };

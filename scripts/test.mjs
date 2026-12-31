@@ -30,7 +30,7 @@ const cfg = normalizeConfig({
 });
 assert.equal(cfg.title, "My House");
 assert.equal(cfg.outside_entity, "sensor.outside");
-assert.equal(cfg.max_width, 0);
+assert.equal("max_width" in cfg, false);
 assert.deepEqual(cfg.thresholds, { cold: 18, comfort: 22.5, warm: 25 });
 assert.deepEqual(cfg.floors, {
   include_unassigned: false,
@@ -287,6 +287,11 @@ for (const s of floorShells) {
   assert.equal(s.x, floorShells[0].x, `x aligned for ${s.id}`);
   assert.equal(s.w, floorShells[0].w, `width aligned for ${s.id}`);
 }
+// House stretches across the viewBox: compact left label column, tiny right pad only
+const firstShell = floorShells[0];
+assert.ok(firstShell.x > 0 && firstShell.x <= 86, "compact left label gutter");
+assert.equal(nativeModel.viewBox.w - (firstShell.x + firstShell.w), 14, "minimal right pad");
+assert.equal(nativeModel.meta.datum.right, nativeModel.viewBox.w - 2, "ground line spans to right edge");
 
 // Rooms are in a single row per floor and fill the shared width
 for (const f of house.floors) {
@@ -299,7 +304,28 @@ for (const f of house.floors) {
   }
   const shell = nativeModel.shells.find((s) => s.zone === f.id);
   assert.ok(tiles.every((r) => r.x >= shell.x && r.x + r.w <= shell.x + shell.w + 0.01));
+  // Fluid/even tracks: all room tiles share the same width
+  assert.ok(tiles.every((r) => Math.abs(r.w - tiles[0].w) < 0.01), `even tiles for ${f.id}`);
 }
+// 6 rooms in a row stretch evenly across the shared house width
+const sixRoomHouse = {
+  floors: [{ id: "ground_floor", name: "Ground Floor", level: 0 }],
+  rooms: Array.from({ length: 6 }, (_, i) => ({
+    key: `ground_floor::r${i}`,
+    floorId: "ground_floor",
+    areaId: `r${i}`,
+    name: `Room ${i}`,
+    entity: "",
+    humidity_entity: "",
+  })),
+};
+const sixRoomModel = solveFloorsLayout(sixRoomHouse, cfg);
+const sixShell = sixRoomModel.shells[0];
+const sixTiles = sixRoomModel.rooms;
+assert.equal(sixTiles.length, 6);
+assert.ok(sixTiles.every((r) => Math.abs(r.w - sixTiles[0].w) < 0.01), "6 tiles share equal width");
+assert.ok(sixTiles.every((r) => r.x >= sixShell.x && r.x + r.w <= sixShell.x + sixShell.w + 0.01));
+assert.ok(sixShell.w > 500, "6-room house band uses full track width");
 assert.equal(solveFloorsLayout({ floors: [], rooms: [] }, cfg).meta.empty, true);
 
 // Registry signature reactivity
