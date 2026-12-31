@@ -3,8 +3,8 @@
  * Source files live in ./src/ — run `npm run build` after editing.
  */
 /* --- src/constants.js --- */
-const CARD_VERSION = "2.0.0";
-const CARD_BUILD_DATE = "2026-12-28";
+const CARD_VERSION = "2.0.1";
+const CARD_BUILD_DATE = "2026-12-31";
 
 const CARD_TAG = "house-temp-card";
 const EDITOR_TAG = "house-temp-card-editor";
