@@ -1,13 +1,12 @@
-import { DEFAULT_THRESHOLDS, ZONE_ORDER } from "./constants.js";
+import { DEFAULT_THRESHOLDS } from "./constants.js";
 import {
   escapeHtml,
   getEntityDisplay,
   getThermalStyle,
-  isZoneEnabled,
   normalizeConfig,
 } from "./utils.js";
-import { getRegistrySignature, resolveLegacyHouse, resolveRegistryHouse } from "./registry.js";
-import { solveFloorsLayout, solveHouseLayout } from "./layout.js";
+import { getRegistrySignature, resolveRegistryHouse } from "./registry.js";
+import { solveFloorsLayout } from "./layout.js";
 
 export class HouseTempCard extends HTMLElement {
   constructor() {
@@ -48,15 +47,8 @@ export class HouseTempCard extends HTMLElement {
 
   getCardSize() {
     if (!this._config) return 4;
-    if (this._config.source === "hass") {
-      const house = resolveRegistryHouse(this._hass, this._config);
-      return Math.max(3, house.floors.length + 2);
-    }
-    let rows = 1; // roof
-    if (this._config.structure.upper_floor) rows += 1;
-    rows += 1; // ground
-    if (this._config.structure.basement) rows += 1;
-    return Math.max(3, rows + 1);
+    const house = resolveRegistryHouse(this._hass, this._config);
+    return Math.max(3, house.floors.length + 2);
   }
 
   getGridOptions() {
@@ -67,22 +59,12 @@ export class HouseTempCard extends HTMLElement {
     if (!this._config || !this._hass) return "";
     const ids = new Set();
     if (this._config.outside_entity) ids.add(this._config.outside_entity);
-    let prefix = "legacy|";
-    if (this._config.source === "hass") {
-      prefix = `hass|${getRegistrySignature(this._hass)}|`;
-      const house = resolveRegistryHouse(this._hass, this._config);
-      for (const room of house.rooms) {
-        if (room.entity) ids.add(room.entity);
-        if (room.humidity_entity) ids.add(room.humidity_entity);
-      }
-    } else {
-      for (const zone of Object.keys(this._config.rooms)) {
-        for (const room of this._config.rooms[zone] || []) {
-          if (room.entity) ids.add(room.entity);
-          if (room.humidity_entity) ids.add(room.humidity_entity);
-        }
-      }
+    const house = resolveRegistryHouse(this._hass, this._config);
+    for (const room of house.rooms) {
+      if (room.entity) ids.add(room.entity);
+      if (room.humidity_entity) ids.add(room.humidity_entity);
     }
+    const prefix = `hass|${getRegistrySignature(this._hass)}|`;
     return prefix + [...ids]
       .map((id) => {
         const s = this._hass.states[id];
@@ -186,7 +168,7 @@ export class HouseTempCard extends HTMLElement {
       const stroke = isBelow ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.28)";
       const fill = isBelow ? "rgba(0,0,0,0.44)" : "rgba(255,255,255,0.02)";
       const sw = isBelow ? 1.2 : 1.8;
-      const topLine = (s.kind === "core" || s.kind.startsWith("wing"))
+      const topLine = (s.kind === "core")
         ? `<line x1="${s.x}" y1="${s.y}" x2="${s.x + s.w}" y2="${s.y}" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"></line>`
         : "";
       return `
@@ -240,20 +222,9 @@ export class HouseTempCard extends HTMLElement {
       `;
     }).join("");
 
-    const rl = model.meta?.roofLabel;
-    const atticLabel = rl ? `
-      <div class="attic-label-overlay${rl.entity ? " clickable" : ""}"
-           ${rl.entity ? `data-entity="${escapeHtml(rl.entity)}" title="${escapeHtml(rl.entity)}"` : ""}
-           style="left:${pct(rl.x, w)}%;top:${pct(rl.y, h)}%;width:${pct(rl.w, w)}%;height:${pct(rl.h, h)}%;">
-        <span class="attic-name">${escapeHtml(rl.name)}</span>
-        <span class="attic-temp">${escapeHtml(rl.display)}</span>
-      </div>
-    ` : "";
-
     const maxWStyle = this._config.max_width > 0 ? ` max-width:${this._config.max_width}px;` : "";
-    const ar = (w / h).toFixed(4);
     return `
-      <div class="house-stage" style="aspect-ratio:${w} / ${h}; --htc-ar:${ar};${maxWStyle}">
+      <div class="house-stage" style="aspect-ratio:${w} / ${h};${maxWStyle}">
         <svg class="house-geo" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMin meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           ${shellSvg}
           ${chimney}
@@ -263,7 +234,6 @@ export class HouseTempCard extends HTMLElement {
         </svg>
         <div class="house-overlay">
           ${roomTiles}
-          ${atticLabel}
         </div>
       </div>
     `;
@@ -273,43 +243,21 @@ export class HouseTempCard extends HTMLElement {
     if (!this._config || !this.shadowRoot) return;
 
     const outside = getEntityDisplay(this._hass, this._config.outside_entity, this._config.temperature_unit || "°C");
-    const house = this._config.source === "hass"
-      ? resolveRegistryHouse(this._hass, this._config)
-      : resolveLegacyHouse(this._config);
+    const house = resolveRegistryHouse(this._hass, this._config);
     house.rooms = house.rooms.map((r) => this._hydrateSpec(r));
 
     const thresholds = this._config.thresholds;
-    let roofStyle;
-    let atticReading = null;
-    if (this._config.source === "hass") {
-      const topFloorId = house.floors[0]?.id;
-      const vals = house.rooms
-        .filter((r) => r.floorId === topFloorId && typeof r.value === "number")
-        .map((r) => r.value);
-      const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
-      roofStyle = getThermalStyle(avg, thresholds);
-    } else {
-      atticReading = house.rooms.find((r) => r.zone === "attic" && r.index === 0) || null;
-      roofStyle = getThermalStyle(atticReading ? atticReading.value : null, thresholds);
-    }
+    const topFloorId = house.floors[0]?.id;
+    const vals = house.rooms
+      .filter((r) => r.floorId === topFloorId && typeof r.value === "number")
+      .map((r) => r.value);
+    const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+    const roofStyle = getThermalStyle(avg, thresholds);
 
-    let model;
-    if (this._config.source === "hass") {
-      model = solveFloorsLayout(house, this._config, { roofStyle });
-    } else {
-      const hydratedRooms = {};
-      for (const zone of ZONE_ORDER) hydratedRooms[zone] = [];
-      for (const r of house.rooms) {
-        if (hydratedRooms[r.zone]) hydratedRooms[r.zone][r.index] = r;
-      }
-      model = solveHouseLayout(
-        { ...this._config, rooms: hydratedRooms },
-        { roofStyle, atticReading }
-      );
-    }
+    const model = solveFloorsLayout(house, this._config, { roofStyle });
 
     const emptyNotice = model.meta?.empty
-      ? `<div class="empty-state">No floors found in Home Assistant. Set up Floors and Rooms under <strong>Settings → Areas &amp; Zones</strong>, or switch the card to Legacy manual mode.</div>`
+      ? `<div class="empty-state">No floors found in Home Assistant. Set up Floors and Rooms under <strong>Settings → Areas &amp; Zones</strong>.</div>`
       : "";
 
     this.shadowRoot.innerHTML = `
@@ -358,7 +306,7 @@ export class HouseTempCard extends HTMLElement {
         border-radius: 16px;
         box-shadow: none;
         overflow: hidden;
-        color: var(--htc-text);
+        color: inherit;
       }
       .card-inner {
         padding: 18px 20px 16px;
@@ -379,44 +327,46 @@ export class HouseTempCard extends HTMLElement {
       .empty-state strong { color: var(--htc-text); }
       .house-stage {
         position: relative;
-        width: min(100%, calc(var(--htc-max-h, clamp(340px, 56vh, 540px)) * var(--htc-ar, 2)));
+        width: 100%;
         max-width: 100%;
         margin: 0 auto;
         container-type: inline-size;
       }
-      .house-geo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-      .house-overlay { position: absolute; inset: 0; }
+      .house-geo {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        pointer-events: none;
+      }
+      .house-overlay {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
       .room-tile {
         position: absolute;
         box-sizing: border-box;
-        border: 1px solid rgba(255,255,255,0.16);
-        border-left-width: 3px;
-        border-radius: 6px;
-        padding: clamp(4px, 0.75cqw, 8px) clamp(5px, 0.95cqw, 10px);
+        border: 1px solid rgba(255,255,255,0.2);
+        border-left-width: 4px;
+        border-radius: 3px;
+        padding: 6px 8px 5px;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        align-items: flex-start;
-        gap: 2px;
+        gap: 4px;
         overflow: hidden;
+        pointer-events: auto;
+        transition: filter 0.15s ease;
         min-width: 0;
-        transition: filter 120ms ease, box-shadow 120ms ease;
       }
       .room-tile-top {
-        width: 100%;
         display: flex;
         align-items: flex-start;
         justify-content: space-between;
-        gap: 4px;
+        gap: 6px;
         min-width: 0;
-      }
-      .room-humidity {
-        font-size: clamp(8px, 1.1cqw, 11px);
-        font-weight: 600;
-        color: rgba(148, 163, 184, 0.85);
-        font-variant-numeric: tabular-nums;
-        white-space: nowrap;
-        flex-shrink: 0;
       }
       .room-tile .room-name {
         width: 100%;
@@ -430,7 +380,7 @@ export class HouseTempCard extends HTMLElement {
         display: -webkit-box;
         -webkit-line-clamp: 2;
         -webkit-box-orient: vertical;
-        word-break: break-word;
+        min-width: 0;
       }
       .room-tile .room-temp {
         width: 100%;
@@ -450,41 +400,9 @@ export class HouseTempCard extends HTMLElement {
         color: #94a3b8;
         text-transform: capitalize;
       }
-      .attic-label-overlay {
-        position: absolute;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 2px;
-        pointer-events: none;
-        color: #fff;
-        text-shadow: 0 1px 6px rgba(0,0,0,0.75);
-        padding: 0 8px;
-        box-sizing: border-box;
-      }
-      .attic-label-overlay .attic-name {
-        font-size: clamp(9px, 1.3cqw, 12px);
-        font-weight: 600;
-        color: rgba(255,255,255,0.95);
-        line-height: 1.2;
-        max-width: 100%;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .attic-label-overlay .attic-temp {
-        font-size: clamp(13px, 2.2cqw, 18px);
-        font-weight: 700;
-        line-height: 1.1;
-        font-variant-numeric: tabular-nums;
-      }
-      .attic-label-overlay.clickable { pointer-events: auto; }
       .clickable { cursor: pointer; }
       .clickable:focus-visible { outline: 2px solid var(--htc-accent); outline-offset: 2px; }
       .clickable:hover { filter: brightness(1.08); }
-
-      /* Header */
       .card-header {
         display: flex;
         align-items: center;
@@ -513,8 +431,8 @@ export class HouseTempCard extends HTMLElement {
         align-items: center;
         gap: 10px;
         flex-wrap: wrap;
-        font-size: 10px;
         color: var(--htc-muted);
+        font-size: 11px;
       }
       .legend-item {
         display: inline-flex;
@@ -523,8 +441,8 @@ export class HouseTempCard extends HTMLElement {
         white-space: nowrap;
       }
       .dot {
-        width: 8px;
-        height: 8px;
+        width: 10px;
+        height: 10px;
         border-radius: 999px;
         display: inline-block;
         flex-shrink: 0;
@@ -538,26 +456,34 @@ export class HouseTempCard extends HTMLElement {
         border-radius: 10px;
         background: var(--htc-surface-2);
         border: 1px solid rgba(255,255,255,0.10);
-        min-width: 72px;
+        min-width: 92px;
         box-sizing: border-box;
       }
       .badge-label {
         font-size: 9px;
-        font-weight: 700;
-        letter-spacing: 0.06em;
+        font-weight: 600;
+        letter-spacing: 0.08em;
         text-transform: uppercase;
         color: var(--htc-muted-2);
-        margin-bottom: 4px;
-        white-space: nowrap;
+        margin-bottom: 3px;
+        line-height: 1.2;
       }
       .badge-value {
-        font-size: 13px;
-        font-weight: 700;
+        font-size: 14px;
+        font-weight: 600;
         font-variant-numeric: tabular-nums;
         line-height: 1.2;
         white-space: nowrap;
       }
       .badge-value-outside { color: #7dd3fc; }
+      .room-humidity {
+        font-size: clamp(8px, 1.1cqw, 10px);
+        font-weight: 500;
+        color: rgba(147, 197, 253, 0.9);
+        white-space: nowrap;
+        flex-shrink: 0;
+        line-height: 1.2;
+      }
 
       @media (max-width: 640px) {
         .card-inner { padding: 14px; }

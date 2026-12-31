@@ -5,12 +5,12 @@ A custom Home Assistant Lovelace card that draws an adaptive 2D side-elevation c
 ## Features
 
 - **Native HA Floors & Rooms**: automatically builds one horizontal band per floor from `hass.floors` / `hass.areas`, ordered top-to-bottom by floor level, with a pitched roof above the top floor and a ground datum at the ground floor.
+- **Consistent layout**: all floor bands share the same house width/coordinate space (no per-floor width drift), so roof, floors, and ground line stay aligned.
 - **Automatic sensor discovery**: for each area, resolves the temperature (and optional humidity) sensor from:
   1. an explicit config override,
   2. the area's `temperature_entity_id` / `humidity_entity_id` (set in HA's Area registry),
   3. a `sensor` entity with `device_class: temperature` / `humidity` assigned to the area via the entity or device registry (hidden entities skipped).
-- **Visual editor**: shows your real HA floors and areas with show/hide toggles, floor reordering, name overrides, sensor pickers, room width weights, and an "include areas without a floor" option. Includes a raw JSON fallback.
-- **Legacy compatibility**: existing manual `structure` / `rooms` / `layout` configs keep working unchanged.
+- **Visual editor**: shows your real HA floors and areas with show/hide toggles, floor reordering, room position reordering per floor, name overrides, sensor pickers, and an "include areas without a floor" option. Includes a raw JSON fallback.
 - **Thermal color coding**: subtle top-to-bottom gradient + crisp border per room based on configurable thresholds.
   - Cold: `< cold`
   - Comfort: `cold` to `comfort`
@@ -23,11 +23,13 @@ A custom Home Assistant Lovelace card that draws an adaptive 2D side-elevation c
 
 ### HACS (custom repository)
 
-1. Open **HACS** in Home Assistant.
-2. Go to **Frontend** → **⋮** → **Custom repositories**.
-3. Add this repository URL with category **Dashboard**.
-4. Install **House Temp Card**.
-5. Refresh your browser.
+1. In HACS, open the menu and choose **Custom repositories**.
+2. Add this repository URL as type **Dashboard**.
+3. Install **House Temp Card**.
+4. Make sure the resource is added in Home Assistant:
+   - **Settings → Dashboards → Resources → Add Resource**
+   - URL: `/hacsfiles/house-temp-card/house-temp-card.js` (or the resource path shown by HACS)
+   - Type: **JavaScript Module**
 
 ### Manual
 
@@ -36,7 +38,7 @@ A custom Home Assistant Lovelace card that draws an adaptive 2D side-elevation c
    - **Settings → Dashboards → Resources → Add Resource**
 3. Refresh your browser.
 
-## Quick start (recommended)
+## Quick start
 
 1. Under **Settings → Areas & Zones**, create Floors (e.g. `Ground Floor` level `0`, `Upper Floor` level `1`, `Basement` level `-1`) and assign your Areas to them.
 2. For best results, set each Area's **Temperature** (and optionally **Humidity**) entity in the Area editor. If unset, the card auto-discovers a `temperature`/`humidity` sensor assigned to that area.
@@ -52,13 +54,10 @@ thresholds:
   warm: 25
 ```
 
-Or add it via the visual editor, which defaults to **Auto (HA Floors & Rooms, legacy fallback)**.
-
 ## Configuration options
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `source` | string | `auto` | `auto`, `hass`, or `legacy`. `auto` uses HA Floors & Areas unless the config explicitly has `rooms`/`structure`/`layout` and no native keys. |
 | `title` | string | `House Thermal Profile` | Card title |
 | `outside_entity` | string | `""` | Optional outdoor temperature sensor entity |
 | `temperature_unit` | string | `""` | Optional unit override (normally taken from entity) |
@@ -66,9 +65,9 @@ Or add it via the visual editor, which defaults to **Auto (HA Floors & Rooms, le
 | `thresholds.cold` | number | `18` | Below this is cold (blue) |
 | `thresholds.comfort` | number | `22.5` | Up to this is comfort (green) |
 | `thresholds.warm` | number | `25` | Up to this is warm (amber); above is hot (red) |
-| `floors` | object | `{}` | Native HA Floors & Rooms options (see below) |
+| `floors` | object | `{}` | HA Floors & Rooms options (see below) |
 
-### Native `floors` options
+### `floors` options
 
 ```yaml
 type: custom:house-temp-card
@@ -89,7 +88,6 @@ floors:
           name: Kitchen
           entity: sensor.kitchen_temperature
           humidity_entity: sensor.kitchen_humidity
-          size: 2
         hall:
           hidden: true
 ```
@@ -103,71 +101,17 @@ floors:
 | `floors.area_order` | list | `[]` | HA `area_id`s in left-to-right order within a floor |
 | `floors.overrides.<floor_id>.name` | string | HA floor name | Floor label override |
 | `floors.overrides.<floor_id>.hidden` | boolean | `false` | Hide this floor |
-| `floors.overrides.<floor_id>.area_order` | list | `[]` | Per-floor area ordering |
+| `floors.overrides.<floor_id>.area_order` | list | `[]` | Per-floor room/area order (left to right) |
 | `floors.overrides.<floor_id>.areas.<area_id>.name` | string | HA area name | Room name override |
 | `floors.overrides.<floor_id>.areas.<area_id>.entity` | string | auto-discovered | Temperature sensor entity override |
 | `floors.overrides.<floor_id>.areas.<area_id>.humidity_entity` | string | auto-discovered | Humidity sensor entity override |
-| `floors.overrides.<floor_id>.areas.<area_id>.size` | number | `1` | Relative width weight (`1`–`6`); larger rooms take proportionally more width |
 | `floors.overrides.<floor_id>.areas.<area_id>.hidden` | boolean | `false` | Hide this area |
 
 Top-level shorthands `floor_order`, `hidden_floors`, `hidden_areas`, and `include_unassigned_areas` are also accepted for `floors.order`, `floors.hidden`, `floors.hidden_areas`, and `floors.include_unassigned`.
 
-### Legacy manual mode
-
-Existing manual configs continue to work. If your config contains `rooms`, `structure`, or `layout` (and no native keys), `source` defaults to `legacy`; you can also set `source: legacy` explicitly.
-
-```yaml
-type: custom:house-temp-card
-title: My House
-source: legacy
-outside_entity: sensor.outside_temperature
-layout: extension   # extension | split | classic
-structure:
-  upper_floor: true
-  basement: true
-  left_wing: true
-  right_wing: true
-thresholds:
-  cold: 18
-  comfort: 22.5
-  warm: 25
-rooms:
-  attic:
-    - name: Attic
-      entity: sensor.attic_temperature
-  upper:
-    - name: Master Bed
-      entity: sensor.master_bed_temperature
-  ground:
-    - name: Kitchen
-      entity: sensor.kitchen_temperature
-    - name: Living Room
-      entity: sensor.living_room_temperature
-      size: 2
-  basement:
-    - name: Cellar
-      entity: sensor.cellar_temperature
-```
-
-| Key | Type | Default | Description |
-| --- | --- | --- | --- |
-| `layout` | string | `extension` | Silhouette preset: `extension`, `split`, or `classic` |
-| `structure.upper_floor` | boolean | `true` | Show 2nd floor |
-| `structure.basement` | boolean | `true` | Show basement |
-| `structure.left_wing` | boolean | `true` | Show left wing |
-| `structure.right_wing` | boolean | `true` | Show right wing / garage |
-| `structure.basement_align` | string | `middle` | Simple basement placement when only `rooms.basement` is used: `left`, `middle`, `right`, or `full` |
-| `rooms` | object | preset rooms | Room lists per zone (`attic`, `upper`, `ground`, `left`, `right`, `basement_left`, `basement`, `basement_right`) |
-
-Legacy room objects support `name`, `entity`, `humidity_entity`, and `size` (relative width weight).
-
-**Basement placement (legacy):**
-- **Simple:** set `structure.basement_align` to `left`, `middle`, `right`, or `full` (uses `rooms.basement`).
-- **Flexible:** add rooms to `rooms.basement_left`, `rooms.basement`, and/or `rooms.basement_right` to place basement sections under the matching columns.
-
 ## Development
 
-Source files are in `src/`. The committed `house-temp-card.js` is the bundled output.
+Source files live in `src/` and are bundled into the root `house-temp-card.js` (the HACS entry point).
 
 ```bash
 npm run build
@@ -177,4 +121,3 @@ npm test
 ## Notes
 
 - The `hs.html` file in this repo is the original design prototype/mockup used as the visual reference for the card.
-- This card is monitoring-only and does not call any climate/HVAC services.

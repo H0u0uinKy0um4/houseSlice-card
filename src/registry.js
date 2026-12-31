@@ -1,5 +1,4 @@
-import { UNASSIGNED_FLOOR_ID, ZONE_ORDER } from "./constants.js";
-import { clamp, isZoneEnabled, normalizeConfig, toNumber } from "./utils.js";
+import { UNASSIGNED_FLOOR_ID } from "./constants.js";
 
 function orderCompare(order, getKey = (v) => v) {
   const index = new Map(order.map((id, i) => [id, i]));
@@ -78,7 +77,6 @@ export function discoverAreaSensor(hass, area, deviceClass, override = "") {
 
 function makeAreaSpec(hass, floorId, area, override) {
   const o = override && typeof override === "object" ? override : {};
-  const size = clamp(Math.round(toNumber(o.size, 1)), 1, 6);
   return {
     key: `${floorId}::${area.area_id}`,
     floorId,
@@ -86,7 +84,6 @@ function makeAreaSpec(hass, floorId, area, override) {
     name: (typeof o.name === "string" && o.name.trim()) ? o.name.trim() : (area.name || area.area_id),
     entity: discoverAreaSensor(hass, area, "temperature", o.entity),
     humidity_entity: discoverAreaSensor(hass, area, "humidity", o.humidity_entity),
-    size,
   };
 }
 
@@ -153,29 +150,7 @@ export function resolveRegistryHouse(hass, config) {
     }
   }
 
-  return { mode: "hass", floors, rooms };
-}
-
-/** Legacy manual config → same unified room spec shape (preserves old zone semantics). */
-export function resolveLegacyHouse(config) {
-  const normalized = config?.source === "legacy" ? config : normalizeConfig({ ...config, source: "legacy" });
-  const rooms = [];
-  for (const zone of ZONE_ORDER) {
-    if (!isZoneEnabled(zone, normalized.structure)) continue;
-    const list = normalized.rooms[zone] || [];
-    list.forEach((room, index) => {
-      rooms.push({
-        key: `${zone}::${index}`,
-        zone,
-        index,
-        name: room.name || "Room",
-        entity: room.entity || "",
-        humidity_entity: room.humidity_entity || "",
-        size: Math.max(1, Number(room.size) || 1),
-      });
-    });
-  }
-  return { mode: "legacy", floors: [], rooms };
+  return { floors, rooms };
 }
 
 let registryCache = {
