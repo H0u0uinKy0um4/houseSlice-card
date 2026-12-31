@@ -8,6 +8,7 @@ const rootDir = path.resolve(__dirname, "..");
 const SOURCE_ORDER = [
   "src/constants.js",
   "src/utils.js",
+  "src/registry.js",
   "src/layout.js",
   "src/editor-styles.js",
   "src/house-temp-card.js",

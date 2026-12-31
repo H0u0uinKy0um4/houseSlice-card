@@ -1,24 +1,34 @@
 import { EDITOR_STYLES } from "./editor-styles.js";
-import {
-  DEFAULT_STRUCTURE,
-  DEFAULT_THRESHOLDS,
-  LAYOUT_PRESETS,
-  ZONE_DESCRIPTIONS,
-  ZONE_LABELS,
-  ZONE_ORDER,
-} from "./constants.js";
-import { deepClone, normalizeConfig } from "./utils.js";
+import { UNASSIGNED_FLOOR_ID, LAYOUT_PRESETS, ZONE_DESCRIPTIONS, ZONE_LABELS, ZONE_ORDER } from "./constants.js";
+import { deepClone, escapeHtml, normalizeConfig } from "./utils.js";
+import { getHassAreas, getHassFloors, getRegistrySignature, resolveRegistryHouse } from "./registry.js";
 
 const GENERAL_SCHEMA = [
+  {
+    name: "source",
+    selector: {
+      select: {
+        mode: "dropdown",
+        options: [
+          { value: "auto", label: "Auto (HA Floors & Rooms, legacy fallback)" },
+          { value: "hass", label: "Home Assistant Floors & Rooms" },
+          { value: "legacy", label: "Legacy manual rooms" },
+        ],
+      },
+    },
+  },
   { name: "title", selector: { text: {} } },
   { name: "outside_entity", selector: { entity: { domain: "sensor" } } },
   { name: "temperature_unit", selector: { text: {} } },
+  { name: "max_width", selector: { number: { min: 0, max: 4000, step: 10, mode: "box", unit_of_measurement: "px" } } },
 ];
 
 const GENERAL_LABELS = {
+  source: "Data source",
   title: "Card Title",
   outside_entity: "Outside Temperature Sensor (optional)",
   temperature_unit: "Temperature Unit Override (optional, e.g. °C)",
+  max_width: "Maximum width in px (0 = full width)",
 };
 
 const THRESHOLD_SCHEMA = [
@@ -67,7 +77,9 @@ export class HouseTempCardEditor extends HTMLElement {
     this._yamlDraft = "";
     this._yamlError = "";
     this._collapsedZones = new Set();
+    this._collapsedHassFloors = new Set();
     this._lastRoomsSig = "";
+    this._lastFloorsSig = "";
   }
 
   setConfig(config) {
@@ -89,6 +101,13 @@ export class HouseTempCardEditor extends HTMLElement {
     this.shadowRoot.querySelectorAll("ha-selector").forEach((el) => {
       el.hass = hass;
     });
+    if (this._config?.source !== "legacy") {
+      const sig = this._getFloorsSig();
+      if (sig !== this._lastFloorsSig) {
+        this._lastFloorsSig = sig;
+        this._sync();
+      }
+    }
   }
 
   _emitConfig() {
@@ -125,6 +144,63 @@ export class HouseTempCardEditor extends HTMLElement {
     });
     this._sync();
     this._emitConfig();
+  }
+
+  _updateFloors(patch) {
+    this._config = cloneConfig({
+      ...this._config,
+      floors: { ...this._config.floors, ...patch },
+    });
+    this._sync();
+    this._emitConfig();
+  }
+
+  _setFloorOverride(floorId, patch, rerender = true) {
+    const floors = deepClone(this._config.floors);
+    floors.overrides = { ...(floors.overrides || {}) };
+    const next = { ...(floors.overrides[floorId] || {}), ...patch };
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === "" || v === undefined || v === null) delete next[k];
+    }
+    if (Object.keys(next).length) floors.overrides[floorId] = next;
+    else delete floors.overrides[floorId];
+    this._config = cloneConfig({ ...this._config, floors });
+    if (rerender) this._renderFloorsEditor();
+    this._refreshYamlPreview();
+    this._emitConfig();
+  }
+
+  _setAreaOverride(floorId, areaId, patch, rerender = false) {
+    const floors = deepClone(this._config.floors);
+    floors.overrides = { ...(floors.overrides || {}) };
+    const floorOverride = { ...(floors.overrides[floorId] || {}) };
+    const areas = { ...(floorOverride.areas || {}) };
+    const next = { ...(areas[areaId] || {}), ...patch };
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === "" || v === undefined || v === null || (k === "size" && Number(v) === 1)) delete next[k];
+    }
+    if (Object.keys(next).length) areas[areaId] = next;
+    else delete areas[areaId];
+    if (Object.keys(areas).length) floorOverride.areas = areas;
+    else delete floorOverride.areas;
+    if (Object.keys(floorOverride).length) floors.overrides[floorId] = floorOverride;
+    else delete floors.overrides[floorId];
+    this._config = cloneConfig({ ...this._config, floors });
+    if (rerender) this._renderFloorsEditor();
+    this._refreshYamlPreview();
+    this._emitConfig();
+  }
+
+  _moveFloorOrder(floorId, delta) {
+    const ordered = getHassFloors(this._hass).map((f) => f.floor_id);
+    const current = (this._config.floors?.order || []).filter((id) => ordered.includes(id));
+    const effective = current.length ? [...current, ...ordered.filter((id) => !current.includes(id))] : ordered;
+    const idx = effective.indexOf(floorId);
+    const target = idx + delta;
+    if (idx < 0 || target < 0 || target >= effective.length) return;
+    const [item] = effective.splice(idx, 1);
+    effective.splice(target, 0, item);
+    this._updateFloors({ order: effective });
   }
 
   _setRoom(zone, index, patch) {
@@ -207,9 +283,23 @@ export class HouseTempCardEditor extends HTMLElement {
 
         <div class="divider"></div>
 
-        <div class="section">
+        <div class="section" id="floors-section">
           <div class="section-header">
-            <h3 class="section-title">Structure</h3>
+            <h3 class="section-title">Home Assistant Floors &amp; Rooms</h3>
+          </div>
+          <p class="section-hint">Floors and rooms are read automatically from Home Assistant (Settings → Areas &amp; Zones). Temperature and humidity sensors are auto-detected from each area's sensor setting and its assigned entities.</p>
+          <label class="toggle-pill">
+            <input type="checkbox" id="toggle-include-unassigned" />
+            Include areas without a floor
+          </label>
+          <div id="floors-editor" class="section" style="gap:10px;"></div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="section" id="legacy-structure-section">
+          <div class="section-header">
+            <h3 class="section-title">Structure (Legacy Manual)</h3>
           </div>
           <p class="section-hint">Choose which floors and side wings are visible. Rooms inside hidden sections are kept in config but not shown.</p>
           <div class="preset-row">
@@ -255,9 +345,9 @@ export class HouseTempCardEditor extends HTMLElement {
 
         <div class="divider"></div>
 
-        <div class="section">
+        <div class="section" id="legacy-rooms-section">
           <div class="section-header">
-            <h3 class="section-title">Rooms &amp; Sensors</h3>
+            <h3 class="section-title">Rooms &amp; Sensors (Legacy Manual)</h3>
           </div>
           <p class="section-hint">Assign one temperature sensor entity per room. Click a room on the card to open more-info.</p>
           <div id="rooms-editor" class="section" style="gap:10px;"></div>
@@ -289,8 +379,10 @@ export class HouseTempCardEditor extends HTMLElement {
     generalForm.hass = this._hass;
     generalForm.addEventListener("value-changed", (e) => {
       e.stopPropagation();
+      const prevSource = this._config?.source;
       const v = e.detail.value || {};
       this._config = cloneConfig({ ...this._config, ...v });
+      if (this._config.source !== prevSource) this._sync();
       this._emitConfig();
       this._refreshYamlPreview();
     });
@@ -328,6 +420,10 @@ export class HouseTempCardEditor extends HTMLElement {
       this._updateStructure("basement_align", e.target.value);
     });
 
+    this.shadowRoot.getElementById("toggle-include-unassigned").addEventListener("change", (e) => {
+      this._updateFloors({ include_unassigned: !!e.target.checked });
+    });
+
     // YAML/JSON fallback
     this.shadowRoot.getElementById("refresh-yaml-btn").addEventListener("click", () => {
       this._refreshYamlPreview(true);
@@ -340,13 +436,23 @@ export class HouseTempCardEditor extends HTMLElement {
   _sync() {
     if (!this._config || !this._initialized) return;
 
+    const isLegacy = this._config.source === "legacy";
+    const floorsSection = this.shadowRoot.getElementById("floors-section");
+    const legacyStructure = this.shadowRoot.getElementById("legacy-structure-section");
+    const legacyRooms = this.shadowRoot.getElementById("legacy-rooms-section");
+    if (floorsSection) floorsSection.style.display = isLegacy ? "none" : "";
+    if (legacyStructure) legacyStructure.style.display = isLegacy ? "" : "none";
+    if (legacyRooms) legacyRooms.style.display = isLegacy ? "" : "none";
+
     const generalForm = this.shadowRoot.getElementById("general-form");
     if (generalForm) {
       generalForm.hass = this._hass;
       generalForm.data = {
+        source: this._config.source || "auto",
         title: this._config.title || "",
         outside_entity: this._config.outside_entity || "",
         temperature_unit: this._config.temperature_unit || "",
+        max_width: this._config.max_width || 0,
       };
     }
 
@@ -356,36 +462,317 @@ export class HouseTempCardEditor extends HTMLElement {
       thresholdForm.data = { ...this._config.thresholds };
     }
 
-    // Layout preset
-    const presetSel = this.shadowRoot.getElementById("layout-preset");
-    if (presetSel) presetSel.value = LAYOUT_PRESETS[this._config.layout] ? this._config.layout : "extension";
+    if (!isLegacy) {
+      const includeToggle = this.shadowRoot.getElementById("toggle-include-unassigned");
+      if (includeToggle) includeToggle.checked = !!this._config.floors?.include_unassigned;
+      const sig = this._getFloorsSig();
+      if (sig !== this._lastFloorsSig) {
+        this._lastFloorsSig = sig;
+        this._renderFloorsEditor();
+      }
+    }
 
-    // Structure toggles
-    this._setToggle("toggle-upper_floor", this._config.structure.upper_floor);
-    this._setToggle("toggle-basement", this._config.structure.basement);
-    this._setToggle("toggle-left_wing", this._config.structure.left_wing);
-    this._setToggle("toggle-right_wing", this._config.structure.right_wing);
+    if (isLegacy) {
+      // Layout preset
+      const presetSel = this.shadowRoot.getElementById("layout-preset");
+      if (presetSel) presetSel.value = LAYOUT_PRESETS[this._config.layout] ? this._config.layout : "extension";
 
-    const alignSel = this.shadowRoot.getElementById("basement-align");
-    if (alignSel) alignSel.value = this._config.structure.basement_align || "middle";
+      // Structure toggles
+      this._setToggle("toggle-upper_floor", this._config.structure.upper_floor);
+      this._setToggle("toggle-basement", this._config.structure.basement);
+      this._setToggle("toggle-left_wing", this._config.structure.left_wing);
+      this._setToggle("toggle-right_wing", this._config.structure.right_wing);
 
-    const roomsSig = this._getRoomsStructureSig();
-    const roomsEditor = this.shadowRoot.getElementById("rooms-editor");
-    const canPatchInPlace =
-      roomsEditor &&
-      roomsSig === this._lastRoomsSig &&
-      typeof roomsEditor.querySelector === "function" &&
-      roomsEditor.querySelector(".room-card");
+      const alignSel = this.shadowRoot.getElementById("basement-align");
+      if (alignSel) alignSel.value = this._config.structure.basement_align || "middle";
+    }
 
-    if (canPatchInPlace) {
-      this._syncRoomsInPlace(roomsEditor);
-    } else {
-      this._renderRoomsEditor();
+    if (isLegacy) {
+      const roomsSig = this._getRoomsStructureSig();
+      const roomsEditor = this.shadowRoot.getElementById("rooms-editor");
+      const canPatchInPlace =
+        roomsEditor &&
+        roomsSig === this._lastRoomsSig &&
+        typeof roomsEditor.querySelector === "function" &&
+        roomsEditor.querySelector(".room-card");
+
+      if (canPatchInPlace) {
+        this._syncRoomsInPlace(roomsEditor);
+      } else {
+        this._renderRoomsEditor();
+      }
     }
     this._refreshYamlPreview();
   }
 
+  _getFloorsSig() {
+    const fc = this._config?.floors || {};
+    const shape = {};
+    for (const [fid, fo] of Object.entries(fc.overrides || {})) {
+      const areas = {};
+      for (const [aid, ao] of Object.entries(fo.areas || {})) {
+        if (ao.hidden !== undefined || ao.size !== undefined) {
+          areas[aid] = { hidden: !!ao.hidden, size: ao.size || 1 };
+        }
+      }
+      shape[fid] = { hidden: !!fo.hidden, areas };
+    }
+    return `${this._config?.source || "auto"}|${getRegistrySignature(this._hass)}|${JSON.stringify({
+      include_unassigned: !!fc.include_unassigned,
+      hidden: fc.hidden || [],
+      hidden_areas: fc.hidden_areas || [],
+      order: fc.order || [],
+      area_order: fc.area_order || [],
+      shape,
+    })}`;
+  }
+
+  _renderHassAreaRow(floorId, area, areaOverride, resolved, hidden) {
+    const key = `${floorId}|${area.area_id}`;
+    const name = (areaOverride?.name || "").replace(/"/g, "&quot;");
+    const entity = (areaOverride?.entity || "").replace(/"/g, "&quot;");
+    const humidityEntity = (areaOverride?.humidity_entity || "").replace(/"/g, "&quot;");
+    const size = Math.max(1, Math.min(6, Number(areaOverride?.size) || 1));
+    const sizeOptions = [1, 2, 3, 4, 5, 6].map((n) => {
+      const labels = { 1: "S", 2: "M", 3: "L", 4: "XL", 5: "XL+", 6: "XXL" };
+      return `<button type="button" class="size-seg${n === size ? " active" : ""}" data-hass-size="${escapeHtml(key)}" data-hass-size-value="${n}" title="Width ${n}">${labels[n]}</button>`;
+    }).join("");
+    return `
+      <div class="room-card${hidden ? " is-hidden" : ""}">
+        <div class="room-card-top">
+          <input class="native-input room-name-input" type="text" value="${name}"
+            placeholder="${escapeHtml(area.name || area.area_id)} (from Home Assistant)"
+            aria-label="Room name override" data-hass-area-name="${escapeHtml(key)}" />
+          <label class="toggle-pill">
+            <input type="checkbox" data-hass-area-visible="${escapeHtml(key)}" ${hidden ? "" : "checked"} />
+            Show
+          </label>
+        </div>
+        <div class="room-fields">
+          <div class="field">
+            <label>Temperature sensor <span class="auto-hint">Auto: ${escapeHtml(resolved?.entity || "none found")}</span></label>
+            <div class="entity-picker-host"
+              data-hass-entity-key="${escapeHtml(key)}"
+              data-hass-entity-kind="entity"
+              data-hass-entity-value="${entity}"></div>
+          </div>
+          <div class="field">
+            <label>Humidity sensor (optional) <span class="auto-hint">Auto: ${escapeHtml(resolved?.humidity_entity || "none found")}</span></label>
+            <div class="entity-picker-host"
+              data-hass-entity-key="${escapeHtml(key)}"
+              data-hass-entity-kind="humidity_entity"
+              data-hass-entity-value="${humidityEntity}"></div>
+          </div>
+          <div class="size-row">
+            <span class="field-label size-row-label">Width</span>
+            <div class="size-segments" role="group" aria-label="Room width">${sizeOptions}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  _renderHassFloorBlock({ id, name, level, areas, floorOverride, hidden, canMove, isFirst, isLast, resolvedByKey, hiddenAreas, isUnassigned }) {
+    const label = floorOverride?.name || name || id;
+    const collapsed = this._collapsedHassFloors.has(id);
+    const levelText = isUnassigned
+      ? "No floor assigned"
+      : (typeof level === "number" ? `Level ${level}` : "No level");
+    const chevron = collapsed
+      ? `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z"/></svg>`
+      : `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z"/></svg>`;
+    const rows = areas.length
+      ? areas.map((area) => this._renderHassAreaRow(id, area, floorOverride?.areas?.[area.area_id], resolvedByKey.get(`${id}::${area.area_id}`), hiddenAreas.has(area.area_id) || !!floorOverride?.areas?.[area.area_id]?.hidden)).join("")
+      : `<div class="empty-rooms">No rooms/areas assigned to this floor in Home Assistant.</div>`;
+    return `
+      <div class="zone-block${hidden ? " is-hidden" : ""}" data-hass-floor="${escapeHtml(id)}">
+        <div class="zone-block-header">
+          <button type="button" class="zone-collapse-btn" data-toggle-hass-floor="${escapeHtml(id)}" aria-expanded="${collapsed ? "false" : "true"}">
+            <span class="zone-chevron">${chevron}</span>
+            <span class="zone-name">${escapeHtml(label)}</span>
+            <span class="zone-count">${levelText} · ${areas.length} room${areas.length === 1 ? "" : "s"}</span>
+          </button>
+          <div class="zone-header-actions">
+            ${canMove ? `
+              <button type="button" class="icon-btn" title="Move up" aria-label="Move floor up" data-hass-floor-move="${escapeHtml(id)}" data-hass-floor-delta="-1" ${isFirst ? "disabled" : ""}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z"/></svg>
+              </button>
+              <button type="button" class="icon-btn" title="Move down" aria-label="Move floor down" data-hass-floor-move="${escapeHtml(id)}" data-hass-floor-delta="1" ${isLast ? "disabled" : ""}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z"/></svg>
+              </button>
+            ` : ""}
+            ${isUnassigned ? "" : `
+              <label class="toggle-pill">
+                <input type="checkbox" data-hass-floor-visible="${escapeHtml(id)}" ${hidden ? "" : "checked"} />
+                Show
+              </label>
+            `}
+          </div>
+        </div>
+        ${!collapsed ? `
+          <div class="zone-body">
+            <div class="field" style="max-width:360px;">
+              <label>Floor name override (optional)</label>
+              <input class="native-input" type="text" value="${escapeHtml(floorOverride?.name || "")}"
+                placeholder="${escapeHtml(name || id)} (from Home Assistant)"
+                data-hass-floor-name="${escapeHtml(id)}" />
+            </div>
+            ${isUnassigned ? `<div class="section-hint" style="margin:0;">Enable "Include areas without a floor" above to show these areas on the card.</div>` : ""}
+            <div class="room-list">${rows}</div>
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
+
+  _renderFloorsEditor() {
+    const container = this.shadowRoot.getElementById("floors-editor");
+    if (!container) return;
+
+    const floors = getHassFloors(this._hass);
+    const areas = getHassAreas(this._hass);
+    const house = resolveRegistryHouse(this._hass, this._config);
+    const resolvedByKey = new Map(house.rooms.map((r) => [r.key, r]));
+    const fc = this._config.floors || {};
+    const overrides = fc.overrides || {};
+    const hiddenFloors = new Set(fc.hidden || []);
+    const hiddenAreas = new Set(fc.hidden_areas || []);
+    const explicitOrder = (fc.order || []).filter((id) => floors.some((f) => f.floor_id === id));
+    const orderedIds = [...explicitOrder, ...floors.map((f) => f.floor_id).filter((id) => !explicitOrder.includes(id))];
+    const displayFloors = orderedIds.map((id) => floors.find((f) => f.floor_id === id));
+
+    let html = "";
+    if (!displayFloors.length) {
+      html += `<div class="empty-rooms">No Home Assistant floors found. Create floors under Settings → Areas &amp; Zones.</div>`;
+    }
+    displayFloors.forEach((floor, idx) => {
+      html += this._renderHassFloorBlock({
+        id: floor.floor_id,
+        name: floor.name,
+        level: floor.level,
+        areas: areas.filter((a) => a.floor_id === floor.floor_id),
+        floorOverride: overrides[floor.floor_id] || {},
+        hidden: hiddenFloors.has(floor.floor_id) || !!overrides[floor.floor_id]?.hidden,
+        canMove: displayFloors.length > 1,
+        isFirst: idx === 0,
+        isLast: idx === displayFloors.length - 1,
+        resolvedByKey,
+        hiddenAreas,
+        isUnassigned: false,
+      });
+    });
+    const unassigned = areas.filter((a) => !a.floor_id || !floors.some((f) => f.floor_id === a.floor_id));
+    if (unassigned.length) {
+      html += this._renderHassFloorBlock({
+        id: UNASSIGNED_FLOOR_ID,
+        name: "Areas without a floor",
+        level: null,
+        areas: unassigned,
+        floorOverride: overrides[UNASSIGNED_FLOOR_ID] || {},
+        hidden: false,
+        canMove: false,
+        isFirst: true,
+        isLast: true,
+        resolvedByKey,
+        hiddenAreas,
+        isUnassigned: true,
+      });
+    }
+    container.innerHTML = html;
+
+    container.querySelectorAll("[data-toggle-hass-floor]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-toggle-hass-floor");
+        if (this._collapsedHassFloors.has(id)) this._collapsedHassFloors.delete(id);
+        else this._collapsedHassFloors.add(id);
+        this._renderFloorsEditor();
+      });
+    });
+    container.querySelectorAll("[data-hass-floor-visible]").forEach((input) => {
+      input.addEventListener("change", (e) => {
+        const id = input.getAttribute("data-hass-floor-visible");
+        const hidden = !e.target.checked;
+        const current = new Set(this._config.floors?.hidden || []);
+        if (hidden) current.add(id); else current.delete(id);
+        const floors = deepClone(this._config.floors);
+        if (floors.overrides?.[id]?.hidden !== undefined) {
+          delete floors.overrides[id].hidden;
+          if (!Object.keys(floors.overrides[id]).length) delete floors.overrides[id];
+        }
+        this._updateFloors({ hidden: [...current], overrides: floors.overrides || {} });
+      });
+    });
+    container.querySelectorAll("[data-hass-floor-name]").forEach((input) => {
+      const handler = (e) => {
+        this._setFloorOverride(input.getAttribute("data-hass-floor-name"), { name: e.target.value }, false);
+      };
+      input.addEventListener("input", handler);
+      input.addEventListener("change", handler);
+    });
+    container.querySelectorAll("[data-hass-floor-move]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._moveFloorOrder(btn.getAttribute("data-hass-floor-move"), Number(btn.getAttribute("data-hass-floor-delta")));
+      });
+    });
+    container.querySelectorAll("[data-hass-area-visible]").forEach((input) => {
+      input.addEventListener("change", (e) => {
+        const [floorId, areaId] = input.getAttribute("data-hass-area-visible").split("|");
+        const hidden = !e.target.checked;
+        const current = new Set(this._config.floors?.hidden_areas || []);
+        if (hidden) current.add(areaId); else current.delete(areaId);
+        const floors = deepClone(this._config.floors);
+        const areaOverride = floors.overrides?.[floorId]?.areas?.[areaId];
+        if (areaOverride?.hidden !== undefined) {
+          delete areaOverride.hidden;
+          if (!Object.keys(areaOverride).length) delete floors.overrides[floorId].areas[areaId];
+          if (!Object.keys(floors.overrides[floorId].areas).length) delete floors.overrides[floorId].areas;
+          if (!Object.keys(floors.overrides[floorId]).length) delete floors.overrides[floorId];
+        }
+        this._updateFloors({ hidden_areas: [...current], overrides: floors.overrides || {} });
+      });
+    });
+    container.querySelectorAll("[data-hass-area-name]").forEach((input) => {
+      const handler = (e) => {
+        const [floorId, areaId] = input.getAttribute("data-hass-area-name").split("|");
+        this._setAreaOverride(floorId, areaId, { name: e.target.value }, false);
+      };
+      input.addEventListener("input", handler);
+      input.addEventListener("change", handler);
+    });
+    container.querySelectorAll("[data-hass-size]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [floorId, areaId] = btn.getAttribute("data-hass-size").split("|");
+        const size = Math.max(1, Math.min(6, Number(btn.getAttribute("data-hass-size-value")) || 1));
+        this._setAreaOverride(floorId, areaId, { size }, true);
+      });
+    });
+
+    container.querySelectorAll(".entity-picker-host").forEach((host) => {
+      const [floorId, areaId] = host.getAttribute("data-hass-entity-key").split("|");
+      const kind = host.getAttribute("data-hass-entity-kind");
+      const value = host.getAttribute("data-hass-entity-value") || "";
+      const selectorEl = document.createElement("ha-selector");
+      selectorEl.hass = this._hass;
+      selectorEl.selector = {
+        entity: { domain: "sensor", device_class: kind === "humidity_entity" ? "humidity" : "temperature" },
+      };
+      selectorEl.value = value || undefined;
+      selectorEl.label = kind === "humidity_entity" ? "Humidity sensor override" : "Temperature sensor override";
+      selectorEl.required = false;
+      selectorEl.addEventListener("value-changed", (e) => {
+        e.stopPropagation();
+        const newValue = e.detail?.value ?? "";
+        const current = this._config.floors?.overrides?.[floorId]?.areas?.[areaId]?.[kind] || "";
+        if (newValue === current) return;
+        this._setAreaOverride(floorId, areaId, { [kind]: newValue }, false);
+      });
+      host.innerHTML = "";
+      host.appendChild(selectorEl);
+    });
+  }
+
   _getRoomsStructureSig() {
+
     const s = this._config?.structure || {};
     const zones = ZONE_ORDER.map((z) => `${z}:${(this._config?.rooms?.[z] || []).length}`).join("|");
     return `${!!s.upper_floor},${!!s.basement},${!!s.left_wing},${!!s.right_wing}::${zones}`;

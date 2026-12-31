@@ -1,7 +1,9 @@
 import {
+  DEFAULT_FLOORS_CONFIG,
   DEFAULT_ROOMS,
   DEFAULT_STRUCTURE,
   DEFAULT_THRESHOLDS,
+  SOURCE_MODES,
   ZONE_ORDER,
 } from "./constants.js";
 
@@ -79,18 +81,95 @@ export function normalizeRooms(input) {
   return out;
 }
 
+const SOURCE_MODE_SET = new Set(SOURCE_MODES);
+
+export function detectSource(config) {
+  const c = config && typeof config === "object" ? config : {};
+  if (SOURCE_MODE_SET.has(c.source) && c.source !== "auto") return c.source;
+  const hasLegacy = ["rooms", "structure", "layout"].some((k) => c[k] !== undefined && c[k] !== null);
+  const hasNative = ["floors", "floor_order", "hidden_floors", "hidden_areas", "include_unassigned_areas"].some(
+    (k) => c[k] !== undefined && c[k] !== null
+  );
+  // Existing manual configs keep working untouched; everything else uses HA Floors & Areas.
+  return hasLegacy && !hasNative ? "legacy" : "hass";
+}
+
+function stringArray(value) {
+  return Array.isArray(value)
+    ? value.filter((v) => typeof v === "string" && v.trim()).map((v) => v.trim())
+    : [];
+}
+
+function normalizeAreaOverride(raw) {
+  const o = raw && typeof raw === "object" ? raw : {};
+  const sizeRaw = Number(o.size);
+  const size = Number.isFinite(sizeRaw) ? clamp(Math.round(sizeRaw), 1, 6) : null;
+  const out = {};
+  if (typeof o.name === "string" && o.name.trim()) out.name = o.name.trim();
+  if (typeof o.entity === "string") out.entity = o.entity.trim();
+  if (typeof o.humidity_entity === "string") out.humidity_entity = o.humidity_entity.trim();
+  if (typeof o.hidden === "boolean") out.hidden = o.hidden;
+  if (size !== null) out.size = size;
+  return out;
+}
+
+function normalizeFloorOverride(raw) {
+  const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const out = {};
+  if (typeof o.name === "string" && o.name.trim()) out.name = o.name.trim();
+  if (typeof o.hidden === "boolean") out.hidden = o.hidden;
+  if (Array.isArray(o.area_order)) out.area_order = stringArray(o.area_order);
+  const areasSrc = o.areas && typeof o.areas === "object" && !Array.isArray(o.areas) ? o.areas : {};
+  const areas = {};
+  for (const [id, val] of Object.entries(areasSrc)) {
+    const normalized = normalizeAreaOverride(val);
+    if (Object.keys(normalized).length) areas[id] = normalized;
+  }
+  if (Object.keys(areas).length) out.areas = areas;
+  return out;
+}
+
+export function normalizeFloorsConfig(input, config) {
+  const c = config && typeof config === "object" ? config : {};
+  const src = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  const overridesSrc = src.overrides && typeof src.overrides === "object" && !Array.isArray(src.overrides) ? src.overrides : {};
+  const overrides = {};
+  for (const [id, val] of Object.entries(overridesSrc)) {
+    const normalized = normalizeFloorOverride(val);
+    if (Object.keys(normalized).length) overrides[id] = normalized;
+  }
+  return {
+    include_unassigned: typeof src.include_unassigned === "boolean"
+      ? src.include_unassigned
+      : (typeof c.include_unassigned_areas === "boolean" ? c.include_unassigned_areas : DEFAULT_FLOORS_CONFIG.include_unassigned),
+    hidden: stringArray(src.hidden ?? c.hidden_floors),
+    hidden_areas: stringArray(src.hidden_areas),
+    area_order: stringArray(src.area_order),
+    order: stringArray(src.order ?? c.floor_order),
+    overrides,
+  };
+}
+
 export function normalizeConfig(config) {
   const c = config && typeof config === "object" ? config : {};
-  return {
+  const source = detectSource(c);
+  const base = {
     type: c.type || "custom:house-temp-card",
+    source,
     title: typeof c.title === "string" && c.title.trim() ? c.title : "House Thermal Profile",
     subtitle: typeof c.subtitle === "string" ? c.subtitle : "",
     outside_entity: typeof c.outside_entity === "string" ? c.outside_entity.trim() : "",
     temperature_unit: typeof c.temperature_unit === "string" ? c.temperature_unit : "",
-    layout: typeof c.layout === "string" ? c.layout : "extension",
     max_width: Number.isFinite(Number(c.max_width)) && Number(c.max_width) > 0 ? Math.round(Number(c.max_width)) : 0,
-    structure: normalizeStructure(c.structure),
     thresholds: normalizeThresholds(c.thresholds),
+  };
+  if (source === "hass") {
+    return { ...base, floors: normalizeFloorsConfig(c.floors, c) };
+  }
+  return {
+    ...base,
+    layout: typeof c.layout === "string" ? c.layout : "extension",
+    structure: normalizeStructure(c.structure),
     rooms: normalizeRooms(c.rooms),
   };
 }

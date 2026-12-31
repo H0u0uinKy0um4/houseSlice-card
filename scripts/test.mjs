@@ -6,17 +6,25 @@ import { fileURLToPath } from "node:url";
 
 import {
   normalizeConfig,
+  detectSource,
   getThermalStyle,
   computeStats,
   getEntityDisplay,
   isZoneEnabled,
 } from "../src/utils.js";
-import { solveHouseLayout } from "../src/layout.js";
+import {
+  resolveRegistryHouse,
+  resolveLegacyHouse,
+  discoverAreaSensor,
+  getHassFloors,
+  getRegistrySignature,
+} from "../src/registry.js";
+import { solveHouseLayout, solveFloorsLayout } from "../src/layout.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 
-// --- Unit tests (source modules) ---
+// --- Legacy unit tests (source modules) ---
 const cfg = normalizeConfig({
   title: "My House",
   outside_entity: "sensor.outside",
@@ -26,11 +34,11 @@ const cfg = normalizeConfig({
     ground: [{ name: "Living", entity: "sensor.living_temp" }],
   },
 });
+assert.equal(cfg.source, "legacy");
 assert.equal(cfg.title, "My House");
 assert.equal(cfg.structure.right_wing, false);
 assert.equal(cfg.structure.left_wing, true);
 assert.equal(cfg.rooms.ground[0].entity, "sensor.living_temp");
-// Defaults filled for missing zones
 assert.ok(Array.isArray(cfg.rooms.attic));
 assert.ok(Array.isArray(cfg.rooms.upper));
 
@@ -64,7 +72,7 @@ const statsEmpty = computeStats([{ name: "X", value: null }]);
 assert.equal(statsEmpty.avg, null);
 assert.equal(statsEmpty.count, 0);
 
-// --- Layout solver tests ---
+// --- Legacy layout solver tests ---
 const sevenRoomUpperCfg = normalizeConfig({
   structure: { left_wing: false, right_wing: true, upper_floor: true, basement: true },
   rooms: {
@@ -86,29 +94,141 @@ const sevenRoomUpperCfg = normalizeConfig({
     right: [{ name: "Side Garage", entity: "" }],
   },
 });
-const layoutModel = solveHouseLayout(sevenRoomUpperCfg);
+const layoutModel = solveHouseLayout(sevenRoomUpperCfg, {
+  atticReading: { name: "Attic", display: "18.0 °C", entity: "" },
+});
 const upperTiles = layoutModel.rooms.filter((r) => r.zone === "upper");
 assert.equal(upperTiles.length, 7);
-// All 7 rooms on 2nd floor must share the exact same y (1 single row, never 2 rows)
 assert.ok(upperTiles.every((r) => r.y === upperTiles[0].y));
-// Rooms must be strictly left-to-right without overlapping
 for (let i = 1; i < upperTiles.length; i++) {
   assert.ok(upperTiles[i].x > upperTiles[i - 1].x);
 }
-// No dead vertical gap between 2nd floor and 1st floor
 const upperShell = layoutModel.shells.find((s) => s.id === "upper");
 const groundShell = layoutModel.shells.find((s) => s.id === "ground");
 assert.equal(upperShell.y + upperShell.h, groundShell.y);
+assert.ok(layoutModel.meta.chimney);
+assert.ok(layoutModel.meta.datum);
+assert.ok(layoutModel.meta.roofLabel);
 
-// Layout without upper floor and with both wings
 const oneStoryModel = solveHouseLayout(
   normalizeConfig({
     structure: { left_wing: true, right_wing: true, upper_floor: false, basement: false },
+    rooms: {},
   })
 );
 assert.ok(oneStoryModel.shells.find((s) => s.id === "left"));
 assert.ok(oneStoryModel.shells.find((s) => s.id === "right"));
 assert.equal(oneStoryModel.shells.find((s) => s.id === "upper"), undefined);
+
+// --- Native HA Floors & Areas fixtures ---
+const hass = {
+  floors: {
+    ground_floor: { floor_id: "ground_floor", name: "Ground Floor", level: 0 },
+    upper_floor: { floor_id: "upper_floor", name: "Upper Floor", level: 1 },
+    basement: { floor_id: "basement", name: "Basement", level: -1 },
+  },
+  areas: {
+    kitchen: { area_id: "kitchen", name: "Kitchen", floor_id: "ground_floor", temperature_entity_id: null, humidity_entity_id: "sensor.kitchen_humidity" },
+    living: { area_id: "living", name: "Living Room", floor_id: "ground_floor", temperature_entity_id: "sensor.living_area_temp", humidity_entity_id: null },
+    bedroom: { area_id: "bedroom", name: "Bedroom", floor_id: "upper_floor", temperature_entity_id: null, humidity_entity_id: null },
+    cellar: { area_id: "cellar", name: "Cellar", floor_id: "basement", temperature_entity_id: "sensor.cellar_temp", humidity_entity_id: null },
+    shed: { area_id: "shed", name: "Shed", floor_id: null, temperature_entity_id: "sensor.shed_temp", humidity_entity_id: null },
+  },
+  entities: {
+    "sensor.bedroom_climate_temperature": { entity_id: "sensor.bedroom_climate_temperature", device_id: "dev_bed", area_id: null },
+    "sensor.kitchen_temp_discovery": { entity_id: "sensor.kitchen_temp_discovery", device_id: "dev_kitchen", area_id: "kitchen" },
+    "sensor.kitchen_hidden_temp": { entity_id: "sensor.kitchen_hidden_temp", device_id: null, area_id: "kitchen", hidden: true },
+  },
+  devices: {
+    dev_bed: { id: "dev_bed", area_id: "bedroom" },
+    dev_kitchen: { id: "dev_kitchen", area_id: "kitchen" },
+  },
+  states: {
+    "sensor.living_area_temp": { state: "21.4", attributes: { device_class: "temperature", unit_of_measurement: "°C" } },
+    "sensor.cellar_temp": { state: "15.2", attributes: { device_class: "temperature", unit_of_measurement: "°C" } },
+    "sensor.kitchen_humidity": { state: "48", attributes: { device_class: "humidity", unit_of_measurement: "%" } },
+    "sensor.bedroom_climate_temperature": { state: "19.8", attributes: { device_class: "temperature", unit_of_measurement: "°C" } },
+    "sensor.kitchen_temp_discovery": { state: "22.1", attributes: { device_class: "temperature", unit_of_measurement: "°C" } },
+    "sensor.kitchen_hidden_temp": { state: "99", attributes: { device_class: "temperature", unit_of_measurement: "°C" } },
+    "sensor.shed_temp": { state: "12", attributes: { device_class: "temperature", unit_of_measurement: "°C" } },
+    "sensor.outside": { state: "4.5", attributes: { unit_of_measurement: "°C" } },
+  },
+};
+
+const nativeCfg = normalizeConfig({ title: "Native House", outside_entity: "sensor.outside" });
+assert.equal(nativeCfg.source, "hass");
+assert.equal("rooms" in nativeCfg, false);
+assert.equal("structure" in nativeCfg, false);
+assert.equal(detectSource({ source: "hass", rooms: { ground: [] } }), "hass");
+assert.equal(detectSource({ source: "legacy" }), "legacy");
+assert.equal(detectSource({ floors: { hidden: [] } }), "hass");
+
+assert.deepEqual(getHassFloors(hass).map((f) => f.floor_id), ["upper_floor", "ground_floor", "basement"]);
+
+const house = resolveRegistryHouse(hass, nativeCfg);
+assert.deepEqual(house.floors.map((f) => f.id), ["upper_floor", "ground_floor", "basement"]);
+assert.equal(house.rooms.length, 4);
+const byArea = Object.fromEntries(house.rooms.map((r) => [r.areaId, r]));
+assert.equal(byArea.kitchen.entity, "sensor.kitchen_temp_discovery"); // entity.area_id, hidden skipped
+assert.equal(byArea.kitchen.humidity_entity, "sensor.kitchen_humidity"); // area.humidity_entity_id
+assert.equal(byArea.living.entity, "sensor.living_area_temp"); // area.temperature_entity_id
+assert.equal(byArea.bedroom.entity, "sensor.bedroom_climate_temperature"); // device.area_id fallback
+assert.equal(byArea.cellar.entity, "sensor.cellar_temp");
+assert.equal(byArea.shed, undefined); // unassigned excluded by default
+
+// Overrides take priority over registry discovery
+const overridden = resolveRegistryHouse(hass, normalizeConfig({
+  floors: { overrides: { ground_floor: { areas: { kitchen: { name: "Main Kitchen", entity: "sensor.custom_temp", size: 3 } } } } },
+}));
+assert.equal(overridden.rooms.find((r) => r.areaId === "kitchen").name, "Main Kitchen");
+assert.equal(overridden.rooms.find((r) => r.areaId === "kitchen").entity, "sensor.custom_temp");
+assert.equal(overridden.rooms.find((r) => r.areaId === "kitchen").size, 3);
+assert.equal(discoverAreaSensor(hass, hass.areas.kitchen, "temperature", "sensor.override"), "sensor.override");
+
+// Hidden floors/areas and unassigned areas
+const filtered = resolveRegistryHouse(hass, normalizeConfig({
+  floors: { hidden: ["basement"], hidden_areas: ["living"], include_unassigned: true },
+}));
+assert.deepEqual(filtered.floors.map((f) => f.id), ["upper_floor", "ground_floor", "__unassigned__"]);
+assert.equal(filtered.rooms.some((r) => r.areaId === "living"), false);
+assert.equal(filtered.rooms.find((r) => r.areaId === "shed").entity, "sensor.shed_temp");
+
+// Explicit floor order
+const reordered = resolveRegistryHouse(hass, normalizeConfig({ floors: { order: ["basement", "ground_floor", "upper_floor"] } }));
+assert.deepEqual(reordered.floors.map((f) => f.id), ["basement", "ground_floor", "upper_floor"]);
+
+// Native layout solver
+const nativeModel = solveFloorsLayout(house, nativeCfg);
+assert.equal(nativeModel.meta.mode, "hass");
+assert.equal(nativeModel.shells.filter((s) => s.kind !== "attic").length, 3);
+assert.equal(nativeModel.meta.roofLabel, null);
+assert.ok(nativeModel.meta.chimney);
+assert.ok(nativeModel.meta.datum);
+assert.deepEqual(nativeModel.meta.levelTags.map((t) => t.label), ["Upper Floor", "Ground Floor", "Basement"]);
+const groundBand = nativeModel.shells.find((s) => s.id === "ground");
+assert.equal(nativeModel.meta.datum.y, groundBand.y + groundBand.h);
+for (const f of house.floors) {
+  const tiles = nativeModel.rooms.filter((r) => r.floorId === f.id);
+  assert.ok(tiles.length > 0);
+  assert.ok(tiles.every((r) => r.y === tiles[0].y), `single row for ${f.id}`);
+  for (let i = 1; i < tiles.length; i++) {
+    assert.ok(tiles[i].x > tiles[i - 1].x);
+    assert.ok(tiles[i - 1].x + tiles[i - 1].w <= tiles[i].x + 0.01);
+  }
+  const shell = nativeModel.shells.find((s) => s.zone === f.id);
+  assert.ok(tiles.every((r) => r.x >= shell.x && r.x + r.w <= shell.x + shell.w + 0.01));
+}
+assert.equal(solveFloorsLayout(resolveRegistryHouse({}, nativeCfg), nativeCfg).meta.empty, true);
+
+// Registry signature reactivity
+const sig1 = getRegistrySignature(hass);
+assert.equal(getRegistrySignature(hass), sig1);
+const hassChanged = { ...hass, areas: { ...hass.areas, kitchen: { ...hass.areas.kitchen, temperature_entity_id: "sensor.other" } } };
+assert.notEqual(getRegistrySignature(hassChanged), sig1);
+
+// Legacy spec conversion
+const legacySpecs = resolveLegacyHouse(cfg).rooms;
+assert.ok(legacySpecs.some((r) => r.zone === "ground" && r.entity === "sensor.living_temp"));
 
 // --- Bundle/integration test ---
 function makeEl(tag = "div") {
@@ -153,18 +273,11 @@ function makeEl(tag = "div") {
   return el;
 }
 
-// Minimal DOM-like query helpers for shadow root content checks
 function makeShadow() {
   const root = makeEl("shadow-root");
   root.activeElement = null;
   root.innerHTML = "";
-  // querySelectorAll stub that returns elements with click handlers we can inspect by scanning innerHTML is not enough.
-  // We'll just keep innerHTML as the rendered output for assertions.
-  root.querySelectorAll = (sel) => {
-    // Return fake clickable elements when selecting [data-entity] by parsing? Not needed.
-    // We store bound elements in _bound for interaction tests.
-    return root._bound?.[sel] || [];
-  };
+  root.querySelectorAll = (sel) => root._bound?.[sel] || [];
   root.getElementById = (id) => root._byId?.[id] || null;
   return root;
 }
@@ -209,7 +322,6 @@ const sandbox = {
       const Cls = registry.get(tag);
       if (Cls) {
         const inst = new Cls();
-        // Ensure shadowRoot exists for editor/card
         if (!inst.shadowRoot) inst.shadowRoot = makeShadow();
         return inst;
       }
@@ -230,36 +342,61 @@ assert.equal(sandbox.window.customCards.length, 1);
 assert.equal(sandbox.window.customCards[0].type, "house-temp-card");
 
 const stub = Card.getStubConfig();
-assert.equal(stub.layout, "extension");
-assert.ok(stub.rooms.ground.length > 0);
+assert.equal(stub.title, "House Thermal Profile");
 assert.equal(stub.thresholds.cold, 18);
+assert.equal(stub.rooms, undefined);
 
-// Render card with stub config (no hass yet)
-const card = new Card();
-// make querySelectorAll return nothing by default
-card.shadowRoot.querySelectorAll = () => [];
-card.shadowRoot.getElementById = () => null;
-card.setConfig(stub);
-assert.ok(card.shadowRoot.innerHTML.includes("House Thermal Profile"));
-assert.ok(card.shadowRoot.innerHTML.includes("Living Room"));
-assert.equal(card.shadowRoot.innerHTML.includes("Avg inside"), false);
-assert.equal(card.shadowRoot.innerHTML.includes("Coldest:"), false);
-// Outside badge is optional; hidden when no outside entity is configured.
-assert.equal(card.shadowRoot.innerHTML.includes("Outside"), false);
+// Native card renders directly from hass.floors / hass.areas with zero manual room config
+const nativeCard = new Card();
+nativeCard.shadowRoot.querySelectorAll = () => [];
+nativeCard.shadowRoot.getElementById = () => null;
+nativeCard.setConfig({ title: "Auto House", outside_entity: "sensor.outside" });
+assert.ok(nativeCard.shadowRoot.innerHTML.includes("No floors found"));
+nativeCard.hass = hass;
+const html = nativeCard.shadowRoot.innerHTML;
+assert.equal(html.includes("No floors found"), false);
+for (const expected of ["Kitchen", "22.1 °C", "48%", "Living Room", "21.4 °C", "Bedroom", "19.8 °C", "Cellar", "15.2 °C", "4.5 °C", "Upper Floor", "Ground Floor", "Basement"]) {
+  assert.ok(html.includes(expected), `expected native card to render ${expected}`);
+}
+assert.ok(html.includes('data-entity="sensor.kitchen_temp_discovery"'));
+assert.ok(nativeCard.getCardSize() >= 5);
+const snapBefore = nativeCard._snapshot();
+nativeCard.hass = {
+  ...hass,
+  states: { ...hass.states, "sensor.kitchen_temp_discovery": { state: "25.5", attributes: { device_class: "temperature", unit_of_measurement: "°C" } } },
+};
+assert.notEqual(nativeCard._snapshot(), snapBefore);
+assert.ok(nativeCard.shadowRoot.innerHTML.includes("25.5 °C"));
 
-// Set hass and verify rendering of values
-const configWithEntities = {
-  ...stub,
+// more-info click test
+const clickable = makeEl("div");
+clickable.setAttribute("data-entity", "sensor.kitchen_temp_discovery");
+nativeCard.shadowRoot.querySelectorAll = (sel) => (sel === "[data-entity]" ? [clickable] : []);
+nativeCard._bindInteractions();
+let fired = null;
+nativeCard.addEventListener("hass-more-info", (e) => { fired = e.detail; });
+clickable.dispatchEvent({ type: "click", stopPropagation() {} });
+assert.equal(fired?.entityId, "sensor.kitchen_temp_discovery");
+
+// Legacy card compatibility
+const legacyConfig = {
+  title: "My House",
+  source: "legacy",
   outside_entity: "sensor.outside_temp",
   rooms: {
-    ...stub.rooms,
     ground: [
       { name: "Kitchen", entity: "sensor.kitchen_temp" },
       { name: "Living Room", entity: "sensor.living_temp" },
     ],
   },
 };
-card.setConfig(configWithEntities);
+const card = new Card();
+card.shadowRoot.querySelectorAll = () => [];
+card.shadowRoot.getElementById = () => null;
+card.setConfig(legacyConfig);
+assert.ok(card.shadowRoot.innerHTML.includes("House Thermal Profile") === false);
+assert.ok(card.shadowRoot.innerHTML.includes("My House"));
+assert.ok(card.shadowRoot.innerHTML.includes("Living Room"));
 card.hass = {
   states: {
     "sensor.outside_temp": { state: "4.5", attributes: { unit_of_measurement: "°C" } },
@@ -271,21 +408,10 @@ assert.ok(card.shadowRoot.innerHTML.includes("4.5 °C"));
 assert.ok(card.shadowRoot.innerHTML.includes("22.6 °C"));
 assert.ok(card.shadowRoot.innerHTML.includes("21.0 °C"));
 
-// more-info click test
-const clickable = makeEl("div");
-clickable.setAttribute("data-entity", "sensor.kitchen_temp");
-card.shadowRoot.querySelectorAll = (sel) => (sel === "[data-entity]" ? [clickable] : []);
-card._bindInteractions();
-let fired = null;
-card.addEventListener("hass-more-info", (e) => { fired = e.detail; });
-clickable.dispatchEvent({ type: "click", stopPropagation() {} });
-assert.equal(fired?.entityId, "sensor.kitchen_temp");
-
-// Editor basic smoke test
+// Editor smoke test (native)
 const editor = new Editor();
 editor.shadowRoot.querySelectorAll = () => [];
 editor.shadowRoot.getElementById = (id) => {
-  // return minimal elements used during build/sync
   if (!editor._els) editor._els = {};
   if (!editor._els[id]) {
     const el = makeEl(id === "yaml-textarea" ? "textarea" : "div");
@@ -295,18 +421,35 @@ editor.shadowRoot.getElementById = (id) => {
   }
   return editor._els[id];
 };
-editor.setConfig(stub);
+editor.hass = hass;
+editor.setConfig({ title: "Auto House" });
+const floorsHtml = editor.shadowRoot.getElementById("floors-editor").innerHTML;
+assert.ok(floorsHtml.includes("Upper Floor"));
+assert.ok(floorsHtml.includes("Ground Floor"));
+assert.ok(floorsHtml.includes("Kitchen"));
+assert.ok(floorsHtml.includes("Auto: sensor.kitchen_temp_discovery"));
+assert.equal(editor.shadowRoot.getElementById("legacy-structure-section").style.display, "none");
+assert.equal(editor.shadowRoot.getElementById("floors-section").style.display, "");
 let emitted = null;
 editor.addEventListener("config-changed", (e) => { emitted = e.detail.config; });
+editor._setAreaOverride("ground_floor", "kitchen", { entity: "sensor.manual_kitchen" });
+assert.equal(emitted.floors.overrides.ground_floor.areas.kitchen.entity, "sensor.manual_kitchen");
+editor._updateFloors({ hidden: ["basement"] });
+assert.deepEqual(emitted.floors.hidden, ["basement"]);
+editor._setAreaOverride("ground_floor", "kitchen", { entity: "" });
+assert.equal(editor._config.floors.overrides.ground_floor?.areas?.kitchen?.entity, undefined);
+
+// Legacy editor config emission & room reordering
+editor.setConfig(legacyConfig);
+assert.equal(editor.shadowRoot.getElementById("legacy-structure-section").style.display, "");
+assert.equal(editor.shadowRoot.getElementById("floors-section").style.display, "none");
 editor._config.title = "Changed";
 editor._emitConfig();
 assert.equal(emitted.title, "Changed");
-
-// Room left/right reordering test
 editor.setConfig({
-  ...stub,
+  ...legacyConfig,
   rooms: {
-    ...stub.rooms,
+    ...legacyConfig.rooms,
     ground: [
       { name: "First", entity: "" },
       { name: "Second", entity: "" },
@@ -318,7 +461,7 @@ editor._moveRoom("ground", 0, 1);
 assert.deepEqual(editor._config.rooms.ground.map((r) => r.name), ["Second", "First", "Third"]);
 editor._moveRoom("ground", 2, -1);
 assert.deepEqual(editor._config.rooms.ground.map((r) => r.name), ["Second", "Third", "First"]);
-editor._moveRoom("ground", 0, -1); // out of bounds no-op
+editor._moveRoom("ground", 0, -1);
 assert.deepEqual(editor._config.rooms.ground.map((r) => r.name), ["Second", "Third", "First"]);
 
 console.log("All tests passed.");

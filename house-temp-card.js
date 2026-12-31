@@ -3,11 +3,24 @@
  * Source files live in ./src/ — run `npm run build` after editing.
  */
 /* --- src/constants.js --- */
-const CARD_VERSION = "1.1.3";
-const CARD_BUILD_DATE = "2026-12-25";
+const CARD_VERSION = "2.0.0";
+const CARD_BUILD_DATE = "2026-12-28";
 
 const CARD_TAG = "house-temp-card";
 const EDITOR_TAG = "house-temp-card-editor";
+
+const SOURCE_MODES = ["auto", "hass", "legacy"];
+
+const DEFAULT_FLOORS_CONFIG = {
+  include_unassigned: false,
+  hidden: [],
+  hidden_areas: [],
+  area_order: [],
+  order: [],
+  overrides: {},
+};
+
+const UNASSIGNED_FLOOR_ID = "__unassigned__";
 
 const ZONE_ORDER = ["attic", "upper", "left", "ground", "right", "basement_left", "basement", "basement_right"];
 
@@ -227,18 +240,95 @@ function normalizeRooms(input) {
   return out;
 }
 
+const SOURCE_MODE_SET = new Set(SOURCE_MODES);
+
+function detectSource(config) {
+  const c = config && typeof config === "object" ? config : {};
+  if (SOURCE_MODE_SET.has(c.source) && c.source !== "auto") return c.source;
+  const hasLegacy = ["rooms", "structure", "layout"].some((k) => c[k] !== undefined && c[k] !== null);
+  const hasNative = ["floors", "floor_order", "hidden_floors", "hidden_areas", "include_unassigned_areas"].some(
+    (k) => c[k] !== undefined && c[k] !== null
+  );
+  // Existing manual configs keep working untouched; everything else uses HA Floors & Areas.
+  return hasLegacy && !hasNative ? "legacy" : "hass";
+}
+
+function stringArray(value) {
+  return Array.isArray(value)
+    ? value.filter((v) => typeof v === "string" && v.trim()).map((v) => v.trim())
+    : [];
+}
+
+function normalizeAreaOverride(raw) {
+  const o = raw && typeof raw === "object" ? raw : {};
+  const sizeRaw = Number(o.size);
+  const size = Number.isFinite(sizeRaw) ? clamp(Math.round(sizeRaw), 1, 6) : null;
+  const out = {};
+  if (typeof o.name === "string" && o.name.trim()) out.name = o.name.trim();
+  if (typeof o.entity === "string") out.entity = o.entity.trim();
+  if (typeof o.humidity_entity === "string") out.humidity_entity = o.humidity_entity.trim();
+  if (typeof o.hidden === "boolean") out.hidden = o.hidden;
+  if (size !== null) out.size = size;
+  return out;
+}
+
+function normalizeFloorOverride(raw) {
+  const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const out = {};
+  if (typeof o.name === "string" && o.name.trim()) out.name = o.name.trim();
+  if (typeof o.hidden === "boolean") out.hidden = o.hidden;
+  if (Array.isArray(o.area_order)) out.area_order = stringArray(o.area_order);
+  const areasSrc = o.areas && typeof o.areas === "object" && !Array.isArray(o.areas) ? o.areas : {};
+  const areas = {};
+  for (const [id, val] of Object.entries(areasSrc)) {
+    const normalized = normalizeAreaOverride(val);
+    if (Object.keys(normalized).length) areas[id] = normalized;
+  }
+  if (Object.keys(areas).length) out.areas = areas;
+  return out;
+}
+
+function normalizeFloorsConfig(input, config) {
+  const c = config && typeof config === "object" ? config : {};
+  const src = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  const overridesSrc = src.overrides && typeof src.overrides === "object" && !Array.isArray(src.overrides) ? src.overrides : {};
+  const overrides = {};
+  for (const [id, val] of Object.entries(overridesSrc)) {
+    const normalized = normalizeFloorOverride(val);
+    if (Object.keys(normalized).length) overrides[id] = normalized;
+  }
+  return {
+    include_unassigned: typeof src.include_unassigned === "boolean"
+      ? src.include_unassigned
+      : (typeof c.include_unassigned_areas === "boolean" ? c.include_unassigned_areas : DEFAULT_FLOORS_CONFIG.include_unassigned),
+    hidden: stringArray(src.hidden ?? c.hidden_floors),
+    hidden_areas: stringArray(src.hidden_areas),
+    area_order: stringArray(src.area_order),
+    order: stringArray(src.order ?? c.floor_order),
+    overrides,
+  };
+}
+
 function normalizeConfig(config) {
   const c = config && typeof config === "object" ? config : {};
-  return {
+  const source = detectSource(c);
+  const base = {
     type: c.type || "custom:house-temp-card",
+    source,
     title: typeof c.title === "string" && c.title.trim() ? c.title : "House Thermal Profile",
     subtitle: typeof c.subtitle === "string" ? c.subtitle : "",
     outside_entity: typeof c.outside_entity === "string" ? c.outside_entity.trim() : "",
     temperature_unit: typeof c.temperature_unit === "string" ? c.temperature_unit : "",
-    layout: typeof c.layout === "string" ? c.layout : "extension",
     max_width: Number.isFinite(Number(c.max_width)) && Number(c.max_width) > 0 ? Math.round(Number(c.max_width)) : 0,
-    structure: normalizeStructure(c.structure),
     thresholds: normalizeThresholds(c.thresholds),
+  };
+  if (source === "hass") {
+    return { ...base, floors: normalizeFloorsConfig(c.floors, c) };
+  }
+  return {
+    ...base,
+    layout: typeof c.layout === "string" ? c.layout : "extension",
+    structure: normalizeStructure(c.structure),
     rooms: normalizeRooms(c.rooms),
   };
 }
@@ -403,6 +493,222 @@ function computeStats(roomReadings) {
   };
 }
 
+/* --- src/registry.js --- */
+function orderCompare(order, getKey = (v) => v) {
+  const index = new Map(order.map((id, i) => [id, i]));
+  return (a, b) => {
+    const ka = getKey(a);
+    const kb = getKey(b);
+    const ai = index.has(ka) ? index.get(ka) : order.length;
+    const bi = index.has(kb) ? index.get(kb) : order.length;
+    return ai - bi;
+  };
+}
+
+function sortFloors(floors, order) {
+  const list = floors.slice();
+  if (order && order.length) {
+    list.sort(orderCompare(order, (f) => f.floor_id));
+  } else {
+    list.sort((a, b) => {
+      const la = typeof a.level === "number" ? a.level : 0;
+      const lb = typeof b.level === "number" ? b.level : 0;
+      if (la !== lb) return lb - la; // highest level (top floor) first
+      const na = String(a.name || a.floor_id || "");
+      const nb = String(b.name || b.floor_id || "");
+      return na.localeCompare(nb) || String(a.floor_id).localeCompare(String(b.floor_id));
+    });
+  }
+  return list;
+}
+
+function getHassFloors(hass) {
+  const floors = Object.values(hass?.floors || {}).filter((f) => f && typeof f.floor_id === "string");
+  return sortFloors(floors, []);
+}
+
+function getHassAreas(hass) {
+  return Object.values(hass?.areas || {}).filter((a) => a && typeof a.area_id === "string");
+}
+
+/**
+ * Find sensor entities belonging to an area through the entity/device registries.
+ * Mirrors Home Assistant's entity context resolution: entity.area_id → device.area_id.
+ */
+function getAreaSensorCandidates(hass, areaId, deviceClass) {
+  const states = hass?.states || {};
+  const entities = hass?.entities || {};
+  const devices = hass?.devices || {};
+  const candidates = [];
+
+  for (const [entityId, entry] of Object.entries(entities)) {
+    if (!entityId.startsWith("sensor.") || entry?.hidden) continue;
+    const state = states[entityId];
+    if (!state || (state.attributes?.device_class || "") !== deviceClass) continue;
+    const resolvedAreaId = entry.area_id || devices[entry.device_id]?.area_id || null;
+    if (resolvedAreaId !== areaId) continue;
+    const category = entry.entity_category && entry.entity_category !== "none" ? 1 : 0;
+    candidates.push({ entityId, category });
+  }
+  candidates.sort((a, b) => a.category - b.category || a.entityId.localeCompare(b.entityId));
+  return candidates.map((c) => c.entityId);
+}
+
+/**
+ * Sensor resolution priority:
+ *  1. explicit config override
+ *  2. Home Assistant area registry temperature_entity_id / humidity_entity_id
+ *  3. sensor entity with matching device_class assigned to the area
+ */
+function discoverAreaSensor(hass, area, deviceClass, override = "") {
+  if (typeof override === "string" && override.trim()) return override.trim();
+  const registryField = deviceClass === "humidity" ? "humidity_entity_id" : "temperature_entity_id";
+  const areaEntity = area?.[registryField];
+  if (typeof areaEntity === "string" && areaEntity.trim()) return areaEntity.trim();
+  const [first] = getAreaSensorCandidates(hass, area?.area_id, deviceClass);
+  return first || "";
+}
+
+function makeAreaSpec(hass, floorId, area, override) {
+  const o = override && typeof override === "object" ? override : {};
+  const size = clamp(Math.round(toNumber(o.size, 1)), 1, 6);
+  return {
+    key: `${floorId}::${area.area_id}`,
+    floorId,
+    areaId: area.area_id,
+    name: (typeof o.name === "string" && o.name.trim()) ? o.name.trim() : (area.name || area.area_id),
+    entity: discoverAreaSensor(hass, area, "temperature", o.entity),
+    humidity_entity: discoverAreaSensor(hass, area, "humidity", o.humidity_entity),
+    size,
+  };
+}
+
+function sortAreaSpecs(specs, areaOrder) {
+  if (!areaOrder || !areaOrder.length) return specs;
+  return specs.slice().sort(orderCompare(areaOrder, (r) => r.areaId));
+}
+
+/** Build the unified room specs used by both the layout solver and the card renderer. */
+function resolveRegistryHouse(hass, config) {
+  const fc = config?.floors || {};
+  const hiddenFloors = new Set(fc.hidden || []);
+  const hiddenAreas = new Set(fc.hidden_areas || []);
+  const overrides = fc.overrides || {};
+  const floorsConfigOrder = fc.order || [];
+  const globalAreaOrder = fc.area_order || [];
+
+  const allFloors = sortFloors(getHassFloors(hass), floorsConfigOrder);
+  const floors = [];
+  const rooms = [];
+
+  for (const floor of allFloors) {
+    if (hiddenFloors.has(floor.floor_id)) continue;
+    const fOverride = overrides[floor.floor_id] || {};
+    if (fOverride.hidden) continue;
+
+    const floorAreas = getHassAreas(hass).filter(
+      (a) => a.floor_id === floor.floor_id && !hiddenAreas.has(a.area_id) && !fOverride.areas?.[a.area_id]?.hidden
+    );
+    const areaSpecs = floorAreas.map((area) => makeAreaSpec(hass, floor.floor_id, area, fOverride.areas?.[area.area_id]));
+    const ordered = sortAreaSpecs(areaSpecs, fOverride.area_order || globalAreaOrder);
+    rooms.push(...ordered);
+
+    floors.push({
+      id: floor.floor_id,
+      name: (typeof fOverride.name === "string" && fOverride.name.trim()) ? fOverride.name.trim() : (floor.name || floor.floor_id),
+      level: typeof floor.level === "number" ? floor.level : 0,
+      rawLevel: floor.level,
+      areaIds: ordered.map((r) => r.areaId),
+    });
+  }
+
+  if (fc.include_unassigned) {
+    const unassignedAreas = getHassAreas(hass).filter(
+      (a) => (!a.floor_id || !allFloors.some((f) => f.floor_id === a.floor_id)) && !hiddenAreas.has(a.area_id)
+    );
+    const areaSpecs = [];
+    for (const area of unassignedAreas) {
+      const o = overrides[UNASSIGNED_FLOOR_ID]?.areas?.[area.area_id] || overrides[area.area_id];
+      if (o?.hidden) continue;
+      areaSpecs.push(makeAreaSpec(hass, UNASSIGNED_FLOOR_ID, area, o));
+    }
+    const ordered = sortAreaSpecs(areaSpecs, globalAreaOrder);
+    if (ordered.length) {
+      rooms.push(...ordered);
+      floors.push({
+        id: UNASSIGNED_FLOOR_ID,
+        name: overrides[UNASSIGNED_FLOOR_ID]?.name || "Unassigned",
+        level: -99,
+        rawLevel: null,
+        isUnassigned: true,
+        areaIds: ordered.map((r) => r.areaId),
+      });
+    }
+  }
+
+  return { mode: "hass", floors, rooms };
+}
+
+/** Legacy manual config → same unified room spec shape (preserves old zone semantics). */
+function resolveLegacyHouse(config) {
+  const normalized = config?.source === "legacy" ? config : normalizeConfig({ ...config, source: "legacy" });
+  const rooms = [];
+  for (const zone of ZONE_ORDER) {
+    if (!isZoneEnabled(zone, normalized.structure)) continue;
+    const list = normalized.rooms[zone] || [];
+    list.forEach((room, index) => {
+      rooms.push({
+        key: `${zone}::${index}`,
+        zone,
+        index,
+        name: room.name || "Room",
+        entity: room.entity || "",
+        humidity_entity: room.humidity_entity || "",
+        size: Math.max(1, Number(room.size) || 1),
+      });
+    });
+  }
+  return { mode: "legacy", floors: [], rooms };
+}
+
+let registryCache = {
+  floors: null,
+  areas: null,
+  entities: null,
+  devices: null,
+  signature: "",
+};
+
+/** Compact signature so registry edits (floor/area rename, sensor reassignment) trigger re-renders. */
+function getRegistrySignature(hass) {
+  const floors = hass?.floors || {};
+  const areas = hass?.areas || {};
+  const entities = hass?.entities || {};
+  const devices = hass?.devices || {};
+  if (
+    registryCache.floors === floors &&
+    registryCache.areas === areas &&
+    registryCache.entities === entities &&
+    registryCache.devices === devices
+  ) {
+    return registryCache.signature;
+  }
+  const floorSig = Object.values(floors)
+    .map((f) => `${f.floor_id}:${f.name}:${f.level}`)
+    .join("|");
+  const areaSig = Object.values(areas)
+    .map((a) => `${a.area_id}:${a.name}:${a.floor_id}:${a.temperature_entity_id || ""}:${a.humidity_entity_id || ""}`)
+    .join("|");
+  const entSig = Object.entries(entities)
+    .filter(([id, e]) => !e.hidden && (hass?.states?.[id]?.attributes?.device_class === "temperature" || hass?.states?.[id]?.attributes?.device_class === "humidity"))
+    .map(([id, e]) => `${id}:${e.area_id || ""}:${e.device_id || ""}`)
+    .join("|");
+  const devSig = Object.values(devices).map((d) => `${d.id}:${d.area_id || ""}`).join("|");
+  const signature = `${floorSig}#${areaSig}#${entSig}#${devSig}`;
+  registryCache = { floors, areas, entities, devices, signature };
+  return signature;
+}
+
 /* --- src/layout.js --- */
 function clampNum(n, min, max) {
   return Math.min(max, Math.max(min, n));
@@ -414,65 +720,82 @@ function zoneRooms(config, zone) {
 }
 
 function totalUnits(rooms) {
-  const sum = sumRoomSizes(rooms);
-  return Math.max(1, sum);
+  return Math.max(1, sumRoomSizes(rooms));
 }
 
-function splitRows(rooms, maxUnitsPerRow) {
-  if (!Array.isArray(rooms) || rooms.length === 0) return [[]];
-  const rows = [];
-  let current = [];
-  let used = 0;
-  for (const room of rooms) {
-    const size = Math.max(1, Number(room?.size) || 1);
-    if (current.length > 0 && used + size > maxUnitsPerRow) {
-      rows.push(current);
-      current = [];
-      used = 0;
-    }
-    current.push(room);
-    used += size;
-  }
-  if (current.length > 0) rows.push(current);
-  return rows.length ? rows : [[]];
-}
-
-function layoutZoneRows(rooms, x, y, w, h, maxUnitsPerRow, gap = 3, pad = 5) {
-  const innerX = x + pad;
-  const innerY = y + pad;
-  const innerW = Math.max(20, w - pad * 2);
-  const innerH = Math.max(20, h - pad * 2);
-  const rows = splitRows(rooms, maxUnitsPerRow);
-  const rowCount = rows.length;
-  const rowH = (innerH - gap * (rowCount - 1)) / rowCount;
+/** Single horizontal row of room tiles inside a shell; tiles scale by `size` weight. */
+function layoutSingleRow(rooms, shell, gap = 4, pad = 5, zone = "") {
+  if (!shell || !Array.isArray(rooms) || rooms.length === 0) return [];
+  const innerX = shell.x + pad;
+  const innerY = shell.y + pad;
+  const innerW = Math.max(20, shell.w - pad * 2);
+  const innerH = Math.max(20, shell.h - pad * 2);
+  const totalGap = gap * Math.max(0, rooms.length - 1);
+  const availW = Math.max(12 * rooms.length, innerW - totalGap);
+  const unitsTotal = totalUnits(rooms);
   const cells = [];
+  let cursorX = innerX;
 
-  rows.forEach((rowRooms, rowIndex) => {
-    const unitsTotal = totalUnits(rowRooms);
-    const rowY = innerY + rowIndex * (rowH + gap);
-    let cursorX = innerX;
-    rowRooms.forEach((room, idxInRow) => {
-      const size = Math.max(1, Number(room?.size) || 1);
-      const isLast = idxInRow === rowRooms.length - 1;
-      const cellW = isLast ? (innerX + innerW - cursorX) : (innerW * (size / unitsTotal));
-      cells.push({
-        room,
-        zoneIndexOffset: 0, // filled later
-        x: cursorX,
-        y: rowY,
-        w: Math.max(20, cellW - gap),
-        h: rowH,
-      });
-      cursorX += cellW;
-    });
+  rooms.forEach((room, idx) => {
+    const size = Math.max(1, Number(room?.size) || 1);
+    const isLast = idx === rooms.length - 1;
+    const tileW = isLast
+      ? Math.max(12, innerX + innerW - cursorX)
+      : Math.max(12, availW * (size / unitsTotal));
+    cells.push({ ...room, ...(zone ? { zone } : {}), index: idx, size, x: cursorX, y: innerY, w: tileW, h: innerH });
+    cursorX += tileW + gap;
   });
-
-  // Fix horizontal gaps by giving last in each row the remaining width (already done) and
-  // keeping small gaps between cells via w- gap above.
   return cells;
 }
 
-function solveHouseLayout(config) {
+function buildChimney(anchor, midTrack) {
+  if (!anchor || !midTrack) return null;
+  const chimneyW = 14;
+  const chimneyX = midTrack.x + midTrack.w * 0.72;
+  const slopeT = (chimneyX + chimneyW / 2 - (midTrack.x + midTrack.w / 2)) / (midTrack.w / 2 + 6);
+  const slopeY = anchor.y + 2 + slopeT * anchor.h;
+  const chimneyY = Math.max(4, slopeY - 24);
+  const chimneyH = Math.max(16, slopeY - chimneyY + 8);
+  return { x: chimneyX, y: chimneyY, w: chimneyW, h: chimneyH };
+}
+
+function makeRoofShapes(anchor, roofStyle) {
+  const { x, y, w, h } = anchor;
+  const poly = (pts) => pts.map((p) => p.map((n) => Number(n.toFixed(2))).join(",")).join(" ");
+  return [
+    {
+      id: "main-roof",
+      type: "polygon",
+      points: poly([
+        [x + w / 2, y + 4],
+        [x + w - 4, y + h - 2],
+        [x + 4, y + h - 2],
+      ]),
+      fill: roofStyle?.bg || "rgba(148, 163, 184, 0.10)",
+      stroke: roofStyle?.border || "#64748b",
+      strokeWidth: 1.5,
+    },
+    {
+      id: "main-roof-cap",
+      type: "polyline",
+      points: poly([
+        [x - 6, y + h + 2],
+        [x + w / 2, y + 2],
+        [x + w + 6, y + h + 2],
+      ]),
+      stroke: "rgba(255,255,255,0.42)",
+      strokeWidth: 2.5,
+    },
+  ];
+}
+
+function truncateLabel(label, max = 14) {
+  const str = String(label || "").trim();
+  return str.length > max ? `${str.slice(0, max - 1)}…` : str;
+}
+
+/** Legacy manual-config layout (attic / upper / ground / wings / basement slots). */
+function solveHouseLayout(config, opts = {}) {
   const structure = config?.structure || {};
   const showUpper = !!structure.upper_floor;
   const showBasement = !!structure.basement;
@@ -492,14 +815,11 @@ function solveHouseLayout(config) {
   const rightRooms = zoneRooms(config, "right");
   const upperRooms = zoneRooms(config, "upper");
   const groundRooms = zoneRooms(config, "ground");
-  const atticRooms = zoneRooms(config, "attic");
   const bLeft = basementSlots.left || [];
   const bMid = (basementSlots.middle && basementSlots.middle.length) ? basementSlots.middle : [];
   const bRight = basementSlots.right || [];
 
-  // Unit sizing (compact). This controls how much width a "size 1" room gets.
-  // Every floor/wing/basement zone renders as a single horizontal row (never wraps into 2 rows).
-  const U = 68; // px per room-size unit
+  const U = 68;
   const MIN_TRACK = 200;
   const MAX_TRACK = 960;
   const SIDE_MIN = 120;
@@ -516,7 +836,6 @@ function solveHouseLayout(config) {
   const leftUnits = showLeft ? Math.max(showLeftWing ? totalUnits(leftRooms) : 0, hasBasementLeft ? totalUnits(bLeft) : 0, 1) : 0;
   const rightUnits = showRight ? Math.max(showRightWing ? totalUnits(rightRooms) : 0, hasBasementRight ? totalUnits(bRight) : 0, 1) : 0;
 
-  // Fit mid track to the widest core floor (upper, ground, or middle basement) so no floor wraps.
   const upperFit = showUpper ? clampNum(totalUnits(upperRooms) * U, MIN_TRACK, MAX_TRACK) : MIN_TRACK;
   const groundFit = clampNum(totalUnits(groundRooms) * U, MIN_TRACK, MAX_TRACK);
   const basementFit = hasBasementMiddle ? clampNum(totalUnits(bMid.length ? bMid : [{ size: 1 }]) * U, MIN_TRACK, MAX_TRACK) : MIN_TRACK;
@@ -540,7 +859,6 @@ function solveHouseLayout(config) {
   y += upperH;
 
   const wingRoofH = (showLeftWing || showRightWing) ? WING_ROOF_H : 0;
-  // Ground floor sits directly beneath upper floor (no vertical gap for wing roofs).
   const groundY = y;
   const groundH = GROUND_H;
   const wingH = (showLeftWing || showRightWing) ? WING_H : 0;
@@ -557,35 +875,16 @@ function solveHouseLayout(config) {
   const rooms = [];
   const roofs = [];
 
-  // Attic/roof shell rect (for label placement) uses mid track.
-  shells.push({ id: "attic", zone: "attic", kind: "attic", x: midX, y: atticY, w: midW, h: atticH });
+  const atticShell = { id: "attic", zone: "attic", kind: "attic", x: midX, y: atticY, w: midW, h: atticH };
+  shells.push(atticShell);
 
-  // Roof geometry
-  roofs.push({
-    id: "main-roof",
-    type: "polygon",
-    points: [
-      [midX + midW / 2, atticY + 4],
-      [midX + midW - 4, atticY + atticH - 2],
-      [midX + 4, atticY + atticH - 2],
-    ],
-  });
-  roofs.push({
-    id: "main-roof-cap",
-    type: "polyline",
-    points: [
-      [midX - 6, atticY + atticH + 2],
-      [midX + midW / 2, atticY + 2],
-      [midX + midW + 6, atticY + atticH + 2],
-    ],
-  });
+  const roofStyle = opts.roofStyle || getThermalStyle(null, config?.thresholds);
+  roofs.push(...makeRoofShapes(atticShell, roofStyle));
 
-  // Upper floor
   if (showUpper) {
     shells.push({ id: "upper", zone: "upper", kind: "core", x: midX, y: upperY, w: midW, h: upperH });
   }
 
-  // Wings / ground
   const wingInnerHighY = groundY - WING_ROOF_H;
   if (showLeftWing) {
     shells.push({ id: "left", zone: "left", kind: "wing-left", x: leftX, y: groundY, w: leftW, h: WING_H });
@@ -593,9 +892,9 @@ function solveHouseLayout(config) {
       id: "left-lean",
       type: "polygon",
       points: [
-        [leftX, groundY],         // outer top (flush with wing outer wall)
-        [midX, wingInnerHighY],   // inner high point at core wall
-        [midX, groundY],          // inner bottom
+        [leftX, groundY],
+        [midX, wingInnerHighY],
+        [midX, groundY],
       ],
     });
     roofs.push({
@@ -607,9 +906,6 @@ function solveHouseLayout(config) {
       ],
     });
   }
-  if (showLeft && !showLeftWing && hasBasementLeft) {
-    // basement-only left column placeholder (no wing room)
-  }
 
   shells.push({ id: "ground", zone: "ground", kind: "core", x: midX, y: groundY, w: midW, h: groundH });
 
@@ -619,9 +915,9 @@ function solveHouseLayout(config) {
       id: "right-lean",
       type: "polygon",
       points: [
-        [midX + midW, wingInnerHighY],  // inner high point at core wall
-        [rightX + rightW, groundY],     // outer top (flush)
-        [midX + midW, groundY],         // inner bottom
+        [midX + midW, wingInnerHighY],
+        [rightX + rightW, groundY],
+        [midX + midW, groundY],
       ],
     });
     roofs.push({
@@ -634,7 +930,6 @@ function solveHouseLayout(config) {
     });
   }
 
-  // Basements
   if (showBasement) {
     if (basementFull) {
       const x = showLeft ? leftX : midX;
@@ -653,72 +948,48 @@ function solveHouseLayout(config) {
     }
   }
 
-  // Room cells
-  function pushZoneRooms(zone, zoneRoomsList, shell) {
-    if (!shell) return;
-    const maxUnits = (zone === "left" || zone === "right") ? 3 : 6;
-    const cells = layoutZoneRows(zoneRoomsList, shell.x, shell.y, shell.w, shell.h, maxUnits);
-    cells.forEach((cell, i) => {
-      rooms.push({
-        zone,
-        index: zoneRoomsList.indexOf(cell.room) !== -1 ? zoneRoomsList.indexOf(cell.room) : i,
-        name: cell.room?.name || "",
-        entity: cell.room?.entity || "",
-        size: Math.max(1, Number(cell.room?.size) || 1),
-        x: cell.x, y: cell.y, w: cell.w, h: cell.h,
-      });
-    });
-  }
-
-  // Always lay out each zone in a single horizontal row (never 2 rows per floor).
-  function pushZoneRoomsByIndex(zone, zoneRoomsList, shell) {
-    if (!shell || !Array.isArray(zoneRoomsList) || zoneRoomsList.length === 0) return;
-    const innerX = shell.x + 5;
-    const innerY = shell.y + 5;
-    const innerW = Math.max(20, shell.w - 10);
-    const innerH = Math.max(20, shell.h - 10);
-    const gap = 4;
-    const totalGap = gap * Math.max(0, zoneRoomsList.length - 1);
-    const availW = Math.max(12 * zoneRoomsList.length, innerW - totalGap);
-    const unitsTotal = totalUnits(zoneRoomsList);
-    let cursorX = innerX;
-
-    zoneRoomsList.forEach((room, idx) => {
-      const size = Math.max(1, Number(room?.size) || 1);
-      const isLast = idx === zoneRoomsList.length - 1;
-      const tileW = isLast
-        ? Math.max(12, innerX + innerW - cursorX)
-        : Math.max(12, availW * (size / unitsTotal));
-      rooms.push({
-        zone,
-        index: idx,
-        name: room?.name || "",
-        entity: room?.entity || "",
-        size,
-        x: cursorX,
-        y: innerY,
-        w: tileW,
-        h: innerH,
-      });
-      cursorX += tileW + gap;
-    });
-  }
-
-  // Attic is a single room rendered in roof; no tile cell.
-
   const shellById = Object.fromEntries(shells.map((s) => [s.id, s]));
-  if (showUpper) pushZoneRoomsByIndex("upper", upperRooms, shellById.upper);
-  pushZoneRoomsByIndex("ground", groundRooms, shellById.ground);
-  if (showLeftWing) pushZoneRoomsByIndex("left", leftRooms, shellById.left);
-  if (showRightWing) pushZoneRoomsByIndex("right", rightRooms, shellById.right);
+  const push = (zone, list, shell) => rooms.push(...layoutSingleRow(list, shell, 4, 5, zone));
+  if (showUpper) push("upper", upperRooms, shellById.upper);
+  push("ground", groundRooms, shellById.ground);
+  if (showLeftWing) push("left", leftRooms, shellById.left);
+  if (showRightWing) push("right", rightRooms, shellById.right);
   if (showBasement) {
-    if (basementFull) pushZoneRoomsByIndex("basement", bMid, shellById["basement-full"]);
+    if (basementFull) push("basement", bMid, shellById["basement-full"]);
     else {
-      if (shellById["basement-left"]) pushZoneRoomsByIndex("basement_left", bLeft, shellById["basement-left"]);
-      if (shellById["basement-mid"]) pushZoneRoomsByIndex("basement", bMid, shellById["basement-mid"]);
-      if (shellById["basement-right"]) pushZoneRoomsByIndex("basement_right", bRight, shellById["basement-right"]);
+      if (shellById["basement-left"]) push("basement_left", bLeft, shellById["basement-left"]);
+      if (shellById["basement-mid"]) push("basement", bMid, shellById["basement-mid"]);
+      if (shellById["basement-right"]) push("basement_right", bRight, shellById["basement-right"]);
     }
   }
+
+  const groundShell = shellById.ground;
+  const leftWingShell = shellById.left;
+  const rightWingShell = shellById.right;
+  const upperShell = shellById.upper;
+  const basementLeftmost = shells.filter((s) => s.kind === "basement").sort((a, b) => a.x - b.x)[0];
+
+  const gY = groundShell.y + groundShell.h;
+  const gLeft = (leftWingShell ? leftWingShell.x : groundShell.x) - 14;
+  const gRight = (rightWingShell ? rightWingShell.x + rightWingShell.w : groundShell.x + groundShell.w) + 14;
+  const groundLeftX = leftWingShell ? leftWingShell.x : groundShell.x;
+  const levelTags = [];
+  if (upperShell) levelTags.push({ label: "2F", x: upperShell.x - 6, y: upperShell.y + upperShell.h / 2 + 3 });
+  levelTags.push({ label: "1F", x: groundLeftX - 6, y: groundShell.y + groundShell.h / 2 + 3 });
+  if (basementLeftmost) levelTags.push({ label: "B1", x: basementLeftmost.x - 6, y: basementLeftmost.y + basementLeftmost.h / 2 + 3 });
+
+  const atticReading = opts.atticReading;
+  const roofLabel = atticReading
+    ? {
+        x: atticShell.x,
+        y: atticShell.y + atticShell.h * 0.34,
+        w: atticShell.w,
+        h: atticShell.h * 0.58,
+        name: atticReading.name || "Attic",
+        display: atticReading.display || "—",
+        entity: atticReading.entity || "",
+      }
+    : null;
 
   return {
     viewBox: { w: totalW, h: totalH },
@@ -726,7 +997,104 @@ function solveHouseLayout(config) {
     shells,
     roofs,
     rooms,
-    meta: { showLeft, showRight, showUpper, showBasement, showLeftWing, showRightWing, basementFull, wingRoofH, groundY, midX, midW, totalW, totalH },
+    meta: {
+      mode: "legacy",
+      datum: { y: gY, left: gLeft, right: gRight },
+      levelTags,
+      chimney: buildChimney(atticShell, { x: midX, w: midW }),
+      roofStyle,
+      roofLabel,
+      showLeft, showRight, showUpper, showBasement, showLeftWing, showRightWing,
+      basementFull, wingRoofH, groundY, midX, midW, totalW, totalH,
+    },
+  };
+}
+
+/** Native HA Floors & Areas layout: one band per floor, sorted top-to-bottom by level. */
+function solveFloorsLayout(house, config, opts = {}) {
+  const floors = house?.floors || [];
+  const allRooms = house?.rooms || [];
+  const U = 68;
+  const MIN_TRACK = 200;
+  const MAX_TRACK = 960;
+  const GUTTER = 82;
+  const ROOF_H = 96;
+  const FLOOR_H = 88;
+  const BASEMENT_H = 76;
+  const UNASSIGNED_H = 72;
+
+  if (floors.length === 0) {
+    return {
+      viewBox: { w: 320, h: 40 },
+      tracks: { mid: { x: GUTTER, w: 160 } },
+      shells: [],
+      roofs: [],
+      rooms: [],
+      meta: { mode: "hass", empty: true, datum: null, levelTags: [], chimney: null, roofStyle: null, roofLabel: null, totalW: 320, totalH: 40 },
+    };
+  }
+
+  const roomsForFloor = (floor) => allRooms.filter((r) => r.floorId === floor.id);
+  const bandWidth = (floor) => clampNum(totalUnits(roomsForFloor(floor)) * U, MIN_TRACK, MAX_TRACK);
+  const midW = clampNum(Math.max(...floors.map(bandWidth), MIN_TRACK), MIN_TRACK, MAX_TRACK);
+  const totalW = GUTTER * 2 + midW;
+
+  let groundIdx = -1;
+  floors.forEach((f, i) => { if (!f.isUnassigned && f.level >= 0) groundIdx = i; });
+  if (groundIdx < 0) floors.forEach((f, i) => { if (!f.isUnassigned) groundIdx = i; });
+
+  let y = 10;
+  const roofAnchor = { id: "attic", zone: "attic", kind: "attic", x: GUTTER, y, w: midW, h: ROOF_H };
+  const roofs = makeRoofShapes(roofAnchor, opts.roofStyle || getThermalStyle(null, config?.thresholds));
+  y += ROOF_H;
+
+  const shells = [];
+  const rooms = [];
+  floors.forEach((floor, idx) => {
+    const list = roomsForFloor(floor);
+    const w = bandWidth(floor);
+    const x = GUTTER + (midW - w) / 2;
+    const h = floor.isUnassigned ? UNASSIGNED_H : (floor.level < 0 ? BASEMENT_H : FLOOR_H);
+    const isGround = idx === groundIdx;
+    const shell = {
+      id: isGround ? "ground" : `floor-${floor.id}`,
+      zone: floor.id,
+      kind: floor.isUnassigned ? "unassigned" : (floor.level < 0 ? "basement" : "core"),
+      x, y, w, h,
+      floorName: floor.name,
+      level: floor.level,
+    };
+    shells.push(shell);
+    rooms.push(...layoutSingleRow(list, shell));
+    y += h;
+  });
+
+  const totalH = y + 10;
+  const groundShell = shells.find((s) => s.id === "ground");
+  const datum = groundShell
+    ? { y: groundShell.y + groundShell.h, left: GUTTER - 12, right: GUTTER + midW + 12 }
+    : null;
+  const levelTags = shells.map((s) => ({
+    label: truncateLabel(s.floorName || (s.level < 0 ? `B${Math.abs(s.level)}` : `L${s.level}`)),
+    x: s.x - 8,
+    y: s.y + s.h / 2 + 3,
+  }));
+
+  return {
+    viewBox: { w: totalW, h: totalH },
+    tracks: { mid: { x: GUTTER, w: midW } },
+    shells,
+    roofs,
+    rooms,
+    meta: {
+      mode: "hass",
+      datum,
+      levelTags,
+      chimney: buildChimney(roofAnchor, { x: GUTTER, w: midW }),
+      roofStyle: opts.roofStyle || getThermalStyle(null, config?.thresholds),
+      roofLabel: null,
+      totalW, totalH,
+    },
   };
 }
 
@@ -918,6 +1286,21 @@ const EDITOR_STYLES = `
   .zone-count {
     font-size: 12px;
     color: var(--secondary-text-color);
+  }
+  .zone-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .zone-block.is-hidden,
+  .room-card.is-hidden {
+    opacity: 0.55;
+  }
+  .auto-hint {
+    color: var(--secondary-text-color);
+    font-weight: 400;
+    font-size: 11px;
   }
   .zone-disabled-note {
     font-size: 12px;
@@ -1143,14 +1526,10 @@ class HouseTempCard extends HTMLElement {
   }
 
   static getStubConfig() {
-    const preset = LAYOUT_PRESETS.extension;
     return {
       title: "House Thermal Profile",
       outside_entity: "",
-      layout: "extension",
-      structure: { ...preset.structure },
-      thresholds: { cold: 18, comfort: 22.5, warm: 25 },
-      rooms: JSON.parse(JSON.stringify(preset.rooms)),
+      thresholds: { ...DEFAULT_THRESHOLDS },
     };
   }
 
@@ -1172,6 +1551,10 @@ class HouseTempCard extends HTMLElement {
 
   getCardSize() {
     if (!this._config) return 4;
+    if (this._config.source === "hass") {
+      const house = resolveRegistryHouse(this._hass, this._config);
+      return Math.max(3, house.floors.length + 2);
+    }
     let rows = 1; // roof
     if (this._config.structure.upper_floor) rows += 1;
     rows += 1; // ground
@@ -1185,15 +1568,25 @@ class HouseTempCard extends HTMLElement {
 
   _snapshot() {
     if (!this._config || !this._hass) return "";
-    const ids = [];
-    if (this._config.outside_entity) ids.push(this._config.outside_entity);
-    for (const zone of Object.keys(this._config.rooms)) {
-      for (const room of this._config.rooms[zone] || []) {
-        if (room.entity) ids.push(room.entity);
-        if (room.humidity_entity) ids.push(room.humidity_entity);
+    const ids = new Set();
+    if (this._config.outside_entity) ids.add(this._config.outside_entity);
+    let prefix = "legacy|";
+    if (this._config.source === "hass") {
+      prefix = `hass|${getRegistrySignature(this._hass)}|`;
+      const house = resolveRegistryHouse(this._hass, this._config);
+      for (const room of house.rooms) {
+        if (room.entity) ids.add(room.entity);
+        if (room.humidity_entity) ids.add(room.humidity_entity);
+      }
+    } else {
+      for (const zone of Object.keys(this._config.rooms)) {
+        for (const room of this._config.rooms[zone] || []) {
+          if (room.entity) ids.add(room.entity);
+          if (room.humidity_entity) ids.add(room.humidity_entity);
+        }
       }
     }
-    return ids
+    return prefix + [...ids]
       .map((id) => {
         const s = this._hass.states[id];
         if (!s) return `${id}:missing`;
@@ -1214,66 +1607,25 @@ class HouseTempCard extends HTMLElement {
     );
   }
 
-  _getRoomReading(zone, index) {
-    const room = (this._config.rooms[zone] || [])[index];
-    if (!room) return null;
-    const info = getEntityDisplay(this._hass, room.entity, this._config.temperature_unit || "°C");
+  _hydrateSpec(spec) {
+    const info = getEntityDisplay(this._hass, spec.entity, this._config.temperature_unit || "°C");
+    let humidityDisplay = "";
+    if (spec.humidity_entity && this._hass?.states?.[spec.humidity_entity]) {
+      const hState = this._hass.states[spec.humidity_entity];
+      const hVal = parseFloat(hState.state);
+      if (Number.isFinite(hVal)) {
+        const hUnit = hState.attributes?.unit_of_measurement || "%";
+        humidityDisplay = `${Math.round(hVal)}${hUnit}`;
+      }
+    }
     return {
-      zone,
-      index,
-      name: room.name || "Room",
-      entity: room.entity || "",
-      size: Math.max(1, Number(room.size) || 1),
+      ...spec,
       value: info.value,
       display: info.display,
       unit: info.unit,
-      missing: info.missing,
+      missing: !!(spec.entity && (info.value === null || info.value === undefined)),
+      humidityDisplay,
     };
-  }
-
-  _getZoneReadings(zone) {
-    const list = this._config.rooms[zone] || [];
-    return list.map((_, i) => this._getRoomReading(zone, i)).filter(Boolean);
-  }
-
-  _renderRoomCell(reading, minH) {
-    const t = reading ? reading.value : null;
-    const style = getThermalStyle(t, this._config.thresholds);
-    const name = reading ? reading.name : "Room";
-    const display = reading ? reading.display : "—";
-    const entity = reading ? reading.entity : "";
-    const clickable = entity ? " clickable" : "";
-    const title = entity ? ` title="${escapeHtml(entity)}"` : "";
-    const dataEntity = entity ? ` data-entity="${escapeHtml(entity)}"` : "";
-    const missing = reading && reading.missing;
-    const valueText = missing ? "missing" : escapeHtml(display);
-    const size = Math.max(1, Number(reading?.size) || 1);
-    // Downscaled: S is compact; L matches the old S footprint.
-    const minW = 24 + size * 20;
-    const maxW = 40 + size * 40;
-    return `
-      <div class="room-cell${clickable}"${title}${dataEntity}
-           style="background:${style.gradient}; border-color:${style.border}; min-height:${minH}px; flex:${size} 1 ${minW}px; min-width:${minW}px; max-width:${maxW}px;">
-        <div class="room-name" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
-        <div class="room-temp ${missing ? "is-missing" : ""}">${valueText}</div>
-      </div>
-    `;
-  }
-
-  _renderZoneGroup(zone, minH, emptyLabel) {
-    const readings = this._getZoneReadings(zone);
-    if (readings.length === 0) {
-      return `
-        <div class="zone-empty" style="min-height:${minH}px;">
-          <span>${escapeHtml(emptyLabel)}</span>
-        </div>
-      `;
-    }
-    return `
-      <div class="zone-grid">
-        ${readings.map((r) => this._renderRoomCell(r, minH)).join("")}
-      </div>
-    `;
   }
 
   _renderLegend() {
@@ -1313,325 +1665,30 @@ class HouseTempCard extends HTMLElement {
     `;
   }
 
-  _renderFooter(stats) {
-    const cold = stats.minRoom
-      ? `${stats.minRoom.name} (${formatTemp(stats.minRoom.value, stats.minRoom.unit || this._config.temperature_unit || "°C")})`
-      : "—";
-    const warm = stats.maxRoom
-      ? `${stats.maxRoom.name} (${formatTemp(stats.maxRoom.value, stats.maxRoom.unit || this._config.temperature_unit || "°C")})`
-      : "—";
-    return `
-      <div class="footer">
-        <span>Coldest: <strong class="coldest">${escapeHtml(cold)}</strong></span>
-        <span>Warmest: <strong class="warmest">${escapeHtml(warm)}</strong></span>
-      </div>
-    `;
-  }
-
-  _renderSplitCanvas(atticReading) {
-    const atticStyle = getThermalStyle(atticReading ? atticReading.value : null, this._config.thresholds);
-    const atticName = atticReading ? atticReading.name : "Attic";
-    const atticTemp = atticReading ? atticReading.display : "—";
-    const atticEntityAttr = atticReading && atticReading.entity ? ` data-entity="${escapeHtml(atticReading.entity)}"` : "";
-    const atticClickable = atticReading && atticReading.entity ? " clickable" : "";
-    const atticTitle = atticReading && atticReading.entity ? ` title="${escapeHtml(atticReading.entity)}"` : "";
-
-    const showUpper = this._config.structure.upper_floor;
-    const showBasement = this._config.structure.basement;
-    const showRight = this._config.structure.right_wing;
-
-    const basementSlots = getBasementSlots(this._config);
-    const basementMiddleUnits = showBasement ? sumRoomSizes(basementSlots.middle) : 0;
-    const basementRightUnits = showBasement && showRight ? sumRoomSizes(basementSlots.right) : 0;
-    // In split layout, basement_left maps to main column.
-    const basementLeftUnits = showBasement ? sumRoomSizes(basementSlots.left) : 0;
-    const basementMainUnits = Math.max(basementMiddleUnits, basementLeftUnits);
-    const upperUnits = showUpper ? sumRoomSizes(this._config.rooms.upper) : 0;
-    const groundUnits = sumRoomSizes(this._config.rooms.ground);
-    const mainUnits = Math.max(upperUnits, groundUnits, basementMainUnits, 1);
-    const rightUnits = showRight ? Math.max(sumRoomSizes(this._config.rooms.right), basementRightUnits, 1) : 1;
-
-    const cols = [`minmax(min-content, ${mainUnits}fr)`];
-    if (showRight) cols.push(`minmax(min-content, ${rightUnits}fr)`);
-    else cols.push(`minmax(0, 0fr)`);
-    const gridStyle = `grid-template-columns:${cols.join(" ")};`;
-
-    return `
-      <div class="house-canvas">
-        <div class="house-grid align-end" style="${gridStyle}">
-          <div style="grid-column:1;">
-            <div class="attic-wrap${atticClickable}"${atticEntityAttr}${atticTitle}>
-              <svg viewBox="0 0 280 82" class="roof-svg" preserveAspectRatio="none" aria-hidden="true">
-                <polygon points="140,6 276,80 4,80" fill="${atticStyle.bg}" stroke="${atticStyle.border}" stroke-width="2" stroke-linejoin="round"></polygon>
-                <polyline points="-6,84 140,4 286,84" fill="none" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></polyline>
-              </svg>
-              <div class="attic-label">
-                <span class="attic-name">${escapeHtml(atticName)}</span>
-                <span class="attic-temp">${escapeHtml(atticTemp)}</span>
-              </div>
-            </div>
-          </div>
-          <div style="grid-column:2;"></div>
-
-          ${showUpper ? `
-            <div class="house-shell border-top" style="grid-column:1;">
-              ${this._renderZoneGroup("upper", 68, "No 2nd floor rooms")}
-            </div>
-          ` : `<div style="grid-column:1;"></div>`}
-          <div class="split-right-roof" style="grid-column:2;">
-            ${showRight ? `
-              <svg viewBox="0 0 200 44" class="wing-roof-svg" preserveAspectRatio="none" aria-hidden="true">
-                <line x1="0" y1="6" x2="206" y2="43" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></line>
-              </svg>
-            ` : ""}
-          </div>
-
-          <div class="house-shell ground-line border-top" style="grid-column:1;">
-            ${this._renderZoneGroup("ground", 72, "No 1st floor rooms")}
-          </div>
-          ${showRight ? `
-            <div class="wing-shell border-top border-right border-bottom" style="grid-column:2;">
-              ${this._renderZoneGroup("right", 72, "No right wing rooms")}
-            </div>
-          ` : `<div style="grid-column:2;"></div>`}
-
-          ${showBasement ? (() => {
-            if (basementSlots.full) {
-              const endCol = showRight ? 3 : 2;
-              return `
-                <div class="basement-wrap" style="grid-column:1 / ${endCol};">
-                  <div class="basement-shell">
-                    ${this._renderZoneGroup("basement", 60, "No basement rooms")}
-                  </div>
-                </div>
-              `;
-            }
-            const mainRooms = (basementSlots.middle && basementSlots.middle.length > 0) ? basementSlots.middle : (basementSlots.left || []);
-            const mainZone = (basementSlots.middle && basementSlots.middle.length > 0) ? "basement" : "basement_left";
-            const mainSlot = (mainRooms && mainRooms.length > 0)
-              ? `<div class="basement-wrap" style="grid-column:1;">
-                  <div class="basement-shell">
-                    ${this._renderZoneGroup(mainZone, 60, "No basement rooms")}
-                  </div>
-                </div>`
-              : `<div class="basement-empty" style="grid-column:1;"></div>`;
-            const rightSlot = (showRight && basementSlots.right && basementSlots.right.length > 0)
-              ? `<div class="basement-wrap" style="grid-column:2;">
-                  <div class="basement-shell">
-                    ${this._renderZoneGroup("basement_right", 60, "No basement rooms")}
-                  </div>
-                </div>`
-              : `<div class="basement-empty" style="grid-column:2;"></div>`;
-            return mainSlot + rightSlot;
-          })() : ""}
-        </div>
-      </div>
-    `;
-  }
-
-  _renderExtensionCanvas(atticReading) {
-    const atticStyle = getThermalStyle(atticReading ? atticReading.value : null, this._config.thresholds);
-    const atticName = atticReading ? atticReading.name : "Attic";
-    const atticTemp = atticReading ? atticReading.display : "—";
-    const atticEntityAttr = atticReading && atticReading.entity ? ` data-entity="${escapeHtml(atticReading.entity)}"` : "";
-    const atticClickable = atticReading && atticReading.entity ? " clickable" : "";
-    const atticTitle = atticReading && atticReading.entity ? ` title="${escapeHtml(atticReading.entity)}"` : "";
-
-    const showUpper = this._config.structure.upper_floor;
-    const showBasement = this._config.structure.basement;
-    const showLeftWing = this._config.structure.left_wing;
-    const showRightWing = this._config.structure.right_wing;
-
-    const basementSlots = getBasementSlots(this._config);
-    const hasBasementLeft = showBasement && basementSlots.left.length > 0;
-    const hasBasementRight = showBasement && basementSlots.right.length > 0;
-    const hasBasementMiddle = showBasement && (basementSlots.middle.length > 0 || !!basementSlots.full);
-    const basementFull = showBasement && !!basementSlots.full;
-
-    const showLeft = showLeftWing || hasBasementLeft;
-    const showRight = showRightWing || hasBasementRight;
-
-    const basementLeftUnits = hasBasementLeft ? sumRoomSizes(basementSlots.left) : 0;
-    const basementMiddleUnits = hasBasementMiddle ? sumRoomSizes(basementSlots.middle.length ? basementSlots.middle : [{size:1}]) : 0;
-    const basementRightUnits = hasBasementRight ? sumRoomSizes(basementSlots.right) : 0;
-
-    const leftUnits = showLeft ? Math.max(showLeftWing ? sumRoomSizes(this._config.rooms.left) : 0, basementLeftUnits, 1) : 0;
-    const rightUnits = showRight ? Math.max(showRightWing ? sumRoomSizes(this._config.rooms.right) : 0, basementRightUnits, 1) : 0;
-    const upperUnits = showUpper ? sumRoomSizes(this._config.rooms.upper) : 0;
-    const groundUnits = sumRoomSizes(this._config.rooms.ground);
-    // Ground/basement define the core track; upper floor is decoupled so it doesn't inflate the core.
-    const centerUnits = Math.max(groundUnits, basementMiddleUnits, 1);
-
-    const cols = [];
-    if (showLeft) cols.push(`minmax(min-content, ${leftUnits}fr)`);
-    cols.push(`minmax(min-content, ${centerUnits}fr)`);
-    if (showRight) cols.push(`minmax(min-content, ${rightUnits}fr)`);
-    const gridStyle = `grid-template-columns:${cols.join(" ")};`;
-
-    let col = 1;
-    const leftCol = showLeft ? col++ : 0;
-    const centerCol = col++;
-    const rightCol = showRight ? col++ : 0;
-
-    const upperBlock = `
-      <div class="upper-block">
-        <div class="upper-block-inner" style="width:max-content; min-width:min-content; max-width:100%;">
-          <div class="attic-wrap${atticClickable}"${atticEntityAttr}${atticTitle}>
-            <svg viewBox="0 0 280 84" class="roof-svg" preserveAspectRatio="none" aria-hidden="true">
-              <polygon points="140,6 276,82 4,82" fill="${atticStyle.bg}" stroke="${atticStyle.border}" stroke-width="2" stroke-linejoin="round"></polygon>
-              <polyline points="-6,86 140,4 286,86" fill="none" stroke="rgba(255,255,255,0.38)" stroke-width="3.5" stroke-linecap="round"></polyline>
-              <rect x="202" y="16" width="18" height="30" rx="2" fill="#1c1c1c" stroke="rgba(255,255,255,0.32)" stroke-width="2"></rect>
-            </svg>
-            <div class="attic-label">
-              <span class="attic-name">${escapeHtml(atticName)}</span>
-              <span class="attic-temp">${escapeHtml(atticTemp)}</span>
-            </div>
-          </div>
-          ${showUpper ? `
-            <div class="house-shell border-top">
-              ${this._renderZoneGroup("upper", 70, "No 2nd floor rooms")}
-            </div>
-          ` : ""}
-        </div>
-      </div>
-    `;
-
-    return `
-      <div class="house-canvas">
-        ${upperBlock}
-        <div class="house-grid align-end" style="${gridStyle}">
-          <!-- 1st floor -->
-          ${showLeft ? (showLeftWing ? `
-            <div class="wing-col-left" style="grid-column:${leftCol};">
-              <svg viewBox="0 0 100 24" class="wing-roof-svg" preserveAspectRatio="none" aria-hidden="true">
-                <polygon points="0,24 100,4 100,24" fill="rgba(255,255,255,0.04)" stroke="none"></polygon>
-                <line x1="0" y1="24" x2="100" y2="4" stroke="rgba(255,255,255,0.38)" stroke-width="3" stroke-linecap="square"></line>
-              </svg>
-              <div class="wing-shell border-left border-top border-bottom-thick">
-                ${this._renderZoneGroup("left", 72, "No left wing rooms")}
-              </div>
-            </div>
-          ` : `<div style="grid-column:${leftCol};"></div>`) : ""}
-
-          <div class="house-shell ground-line border-top" style="grid-column:${centerCol};">
-            ${this._renderZoneGroup("ground", 72, "No 1st floor rooms")}
-          </div>
-
-          ${showRight ? (showRightWing ? `
-            <div class="wing-col-right" style="grid-column:${rightCol};">
-              <svg viewBox="0 0 120 26" class="wing-roof-svg" preserveAspectRatio="none" aria-hidden="true">
-                <polygon points="0,4 120,26 0,26" fill="rgba(255,255,255,0.04)" stroke="none"></polygon>
-                <line x1="0" y1="4" x2="120" y2="26" stroke="rgba(255,255,255,0.38)" stroke-width="3" stroke-linecap="square"></line>
-              </svg>
-              <div class="wing-shell border-right border-top border-bottom-thick">
-                ${this._renderZoneGroup("right", 72, "No right wing rooms")}
-              </div>
-            </div>
-          ` : `<div style="grid-column:${rightCol};"></div>`) : ""}
-
-          <!-- Basement row (aligned to same column tracks) -->
-          ${showBasement ? (() => {
-            if (basementFull) {
-              const startCol = showLeft ? leftCol : centerCol;
-              const endCol = showRight ? rightCol : centerCol;
-              return `
-                <div class="basement-wrap" style="grid-column:${startCol} / ${endCol + 1};">
-                  <div class="basement-shell">
-                    ${this._renderZoneGroup("basement", 60, "No basement rooms")}
-                  </div>
-                </div>
-              `;
-            }
-            const slot = (zoneKey, rooms, colNum, show) => {
-              if (!show) return "";
-              if (!rooms || rooms.length === 0) {
-                return `<div class="basement-empty" style="grid-column:${colNum};"></div>`;
-              }
-              return `
-                <div class="basement-wrap" style="grid-column:${colNum};">
-                  <div class="basement-shell">
-                    ${this._renderZoneGroup(zoneKey, 60, "No basement rooms")}
-                  </div>
-                </div>
-              `;
-            };
-            return `
-              ${slot("basement_left", basementSlots.left, leftCol, showLeft)}
-              ${slot("basement", basementSlots.middle, centerCol, true)}
-              ${slot("basement_right", basementSlots.right, rightCol, showRight)}
-            `;
-          })() : ""}
-        </div>
-      </div>
-    `;
-  }
-
-  _roomReading(zone, index) {
-    const rooms = this._config.rooms?.[zone] || [];
-    const room = rooms[index];
-    if (!room) return { name: "Room", entity: "", humidityDisplay: "", value: null, unit: this._config.temperature_unit || "°C", display: "—", missing: true, size: 1 };
-    const t = getEntityDisplay(this._hass, room.entity, this._config.temperature_unit || "°C");
-    let humidityDisplay = "";
-    if (room.humidity_entity && this._hass?.states?.[room.humidity_entity]) {
-      const hState = this._hass.states[room.humidity_entity];
-      const hVal = parseFloat(hState.state);
-      if (Number.isFinite(hVal)) {
-        const hUnit = hState.attributes?.unit_of_measurement || "%";
-        humidityDisplay = `${Math.round(hVal)}${hUnit}`;
-      }
-    }
-    return {
-      name: room.name || "Room",
-      entity: room.entity || "",
-      humidityDisplay,
-      value: t.value,
-      unit: t.unit,
-      display: t.display,
-      missing: !!(room.entity && (t.value === null || t.value === undefined)),
-      size: Math.max(1, Number(room.size) || 1),
-    };
-  }
-
-  _renderHouseFromModel() {
-    const model = solveHouseLayout(this._config);
+  _renderHouseFromModel(model) {
     const { w, h } = model.viewBox;
-    const thresholds = this._config.thresholds;
-
-    // Helper for pct positioning
     const pct = (v, total) => (v / total) * 100;
     const rectStyle = (r) => `left:${pct(r.x,w)}%;top:${pct(r.y,h)}%;width:${pct(r.w,w)}%;height:${pct(r.h,h)}%;`;
+    const poly = (pts) => pts.map((p) => p.map((n) => Number(n.toFixed(2))).join(",")).join(" ");
 
-    // Structural SVG
-    const roofFill = (zone) => {
-      // attic uses attic reading
-      const r = this._roomReading("attic", 0);
-      const st = getThermalStyle(r.value, thresholds);
-      return st;
-    };
-    const atticReading = this._roomReading("attic", 0);
-    const atticStyle = getThermalStyle(atticReading.value, thresholds);
-
-    const poly = (pts) => pts.map(p => p.map(n => Number(n.toFixed(2))).join(",")).join(" ");
-
-    const roofSvg = model.roofs.map((r) => {
+    const roofSvg = (model.roofs || []).map((r) => {
+      const points = typeof r.points === "string"
+        ? r.points
+        : (Array.isArray(r.points) ? poly(r.points) : "");
       if (r.type === "polygon") {
-        const isMain = r.id === "main-roof";
-        const fill = isMain ? atticStyle.bg : "rgba(255,255,255,0.04)";
-        const stroke = isMain ? atticStyle.border : "none";
-        return `<polygon points="${poly(r.points)}" fill="${fill}" stroke="${stroke}" stroke-width="${isMain ? 1.5 : 0}" stroke-linejoin="round"></polygon>`;
+        return `<polygon points="${points}" fill="${r.fill || "rgba(255,255,255,0.04)"}" stroke="${r.stroke || "none"}" stroke-width="${r.strokeWidth ?? 0}" stroke-linejoin="round"></polygon>`;
       }
       if (r.type === "polyline") {
-        return `<polyline points="${poly(r.points)}" fill="none" stroke="rgba(255,255,255,0.42)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>`;
+        return `<polyline points="${points}" fill="none" stroke="${r.stroke || "rgba(255,255,255,0.42)"}" stroke-width="${r.strokeWidth ?? 2.5}" stroke-linecap="round" stroke-linejoin="round"></polyline>`;
       }
       return "";
     }).join("");
 
-    // Shell outlines
-    const shellSvg = model.shells.filter(s => s.kind !== "attic").map((s) => {
-      const isBasement = s.kind === "basement";
-      const stroke = isBasement ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.28)";
-      const fill = isBasement ? "rgba(0,0,0,0.44)" : "rgba(255,255,255,0.02)";
-      const sw = isBasement ? 1.2 : 1.8;
+    const shellSvg = (model.shells || []).filter((s) => s.kind !== "attic").map((s) => {
+      const isBelow = s.kind === "basement" || s.kind === "unassigned";
+      const stroke = isBelow ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.28)";
+      const fill = isBelow ? "rgba(0,0,0,0.44)" : "rgba(255,255,255,0.02)";
+      const sw = isBelow ? 1.2 : 1.8;
       const topLine = (s.kind === "core" || s.kind.startsWith("wing"))
         ? `<line x1="${s.x}" y1="${s.y}" x2="${s.x + s.w}" y2="${s.y}" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"></line>`
         : "";
@@ -1641,87 +1698,58 @@ class HouseTempCard extends HTMLElement {
       `;
     }).join("");
 
-    // Extended ground-level datum line + subtle earth hatch ticks
-    const groundShell = model.shells.find(s => s.id === "ground");
-    const leftWingShell = model.shells.find(s => s.id === "left");
-    const rightWingShell = model.shells.find(s => s.id === "right");
     let groundDatumSvg = "";
-    if (groundShell) {
-      const gY = groundShell.y + groundShell.h;
-      const gLeft = (leftWingShell ? leftWingShell.x : groundShell.x) - 14;
-      const gRight = (rightWingShell ? rightWingShell.x + rightWingShell.w : groundShell.x + groundShell.w) + 14;
+    const datum = model.meta?.datum;
+    if (datum) {
       const ticks = [];
-      for (let tx = gLeft + 4; tx <= gRight - 4; tx += 12) {
-        ticks.push(`<line x1="${tx}" y1="${gY + 1}" x2="${tx - 4}" y2="${gY + 5}" stroke="rgba(134, 239, 172, 0.25)" stroke-width="1.2"></line>`);
+      for (let tx = datum.left + 4; tx <= datum.right - 4; tx += 12) {
+        ticks.push(`<line x1="${tx}" y1="${datum.y + 1}" x2="${tx - 4}" y2="${datum.y + 5}" stroke="rgba(134, 239, 172, 0.25)" stroke-width="1.2"></line>`);
       }
       groundDatumSvg = `
-        <line x1="${gLeft}" y1="${gY}" x2="${gRight}" y2="${gY}" stroke="rgba(134, 239, 172, 0.42)" stroke-width="2" stroke-linecap="round"></line>
+        <line x1="${datum.left}" y1="${datum.y}" x2="${datum.right}" y2="${datum.y}" stroke="rgba(134, 239, 172, 0.42)" stroke-width="2" stroke-linecap="round"></line>
         ${ticks.join("")}
       `;
     }
 
-    // Subtle blueprint elevation markers (2F, 1F, B1) on outer left edge
-    const upperShell = model.shells.find(s => s.id === "upper");
-    const basementLeftmost = model.shells
-      .filter(s => s.kind === "basement")
-      .sort((a, b) => a.x - b.x)[0];
-    const groundLeftX = leftWingShell ? leftWingShell.x : (groundShell ? groundShell.x : model.tracks.mid.x);
-    const levelTags = [];
-    if (upperShell) levelTags.push({ label: "2F", x: upperShell.x - 6, y: upperShell.y + upperShell.h / 2 + 3 });
-    if (groundShell) levelTags.push({ label: "1F", x: groundLeftX - 6, y: groundShell.y + groundShell.h / 2 + 3 });
-    if (basementLeftmost) levelTags.push({ label: "B1", x: basementLeftmost.x - 6, y: basementLeftmost.y + basementLeftmost.h / 2 + 3 });
-    const levelSvg = levelTags.map(t =>
-      `<text x="${t.x}" y="${t.y}" text-anchor="end" fill="rgba(255,255,255,0.28)" font-size="9" font-weight="600" font-family="Inter, system-ui, sans-serif">${t.label}</text>`
+    const levelSvg = (model.meta?.levelTags || []).map((t) =>
+      `<text x="${t.x}" y="${t.y}" text-anchor="end" fill="rgba(255,255,255,0.35)" font-size="9" font-weight="600" font-family="Inter, system-ui, sans-serif">${escapeHtml(t.label)}</text>`
     ).join("");
 
-    // Chimney on main roof (anchored to the right roof slope with architectural cap, drawn behind roofSvg)
-    const atticShell = model.shells.find(s => s.id === "attic");
-    const midTrack = model.tracks.mid;
-    const atticY = atticShell ? atticShell.y : 10;
-    const atticH = atticShell ? atticShell.h : 96;
-    const chimneyW = 14;
-    const chimneyX = midTrack.x + midTrack.w * 0.72;
-    const slopeT = (chimneyX + chimneyW / 2 - (midTrack.x + midTrack.w / 2)) / (midTrack.w / 2 + 6);
-    const slopeY = atticY + 2 + slopeT * atticH;
-    const chimneyY = Math.max(4, slopeY - 24);
-    const chimneyH = Math.max(16, slopeY - chimneyY + 8);
-    const chimney = `
-      <rect x="${chimneyX.toFixed(1)}" y="${chimneyY.toFixed(1)}" width="${chimneyW}" height="${chimneyH.toFixed(1)}" rx="1.5" fill="#1c1c1c" stroke="rgba(255,255,255,0.32)" stroke-width="1.5"></rect>
-      <rect x="${(chimneyX - 2).toFixed(1)}" y="${(chimneyY - 2).toFixed(1)}" width="${chimneyW + 4}" height="4" rx="1" fill="#26282d" stroke="rgba(255,255,255,0.40)" stroke-width="1.2"></rect>
-    `;
+    const ch = model.meta?.chimney;
+    const chimney = ch ? `
+      <rect x="${ch.x.toFixed(1)}" y="${ch.y.toFixed(1)}" width="${ch.w}" height="${ch.h.toFixed(1)}" rx="1.5" fill="#1c1c1c" stroke="rgba(255,255,255,0.32)" stroke-width="1.5"></rect>
+      <rect x="${(ch.x - 2).toFixed(1)}" y="${(ch.y - 2).toFixed(1)}" width="${ch.w + 4}" height="4" rx="1" fill="#26282d" stroke="rgba(255,255,255,0.40)" stroke-width="1.2"></rect>
+    ` : "";
 
-    // Room tiles (HTML overlay)
-    const roomTiles = model.rooms.map((rm) => {
-      const reading = this._roomReading(rm.zone, rm.index);
-      const style = getThermalStyle(reading.value, thresholds);
-      const missing = reading.missing;
-      const entity = reading.entity || "";
+    const roomTiles = (model.rooms || []).map((rm) => {
+      const style = getThermalStyle(rm.value, this._config.thresholds);
+      const entity = rm.entity || "";
       const clickable = entity ? " clickable" : "";
       const title = entity ? ` title="${escapeHtml(entity)}"` : "";
       const dataEntity = entity ? ` data-entity="${escapeHtml(entity)}"` : "";
-      const valueText = missing ? "missing" : escapeHtml(reading.display);
-      const humBadge = reading.humidityDisplay
-        ? `<span class="room-humidity">${escapeHtml(reading.humidityDisplay)}</span>`
+      const valueText = rm.missing ? "missing" : escapeHtml(rm.display);
+      const humBadge = rm.humidityDisplay
+        ? `<span class="room-humidity">${escapeHtml(rm.humidityDisplay)}</span>`
         : "";
       return `
         <div class="room-tile${clickable}"${title}${dataEntity}
              style="${rectStyle(rm)}background:${style.gradient};border-color:${style.border};border-left-color:${style.border};">
           <div class="room-tile-top">
-            <div class="room-name" title="${escapeHtml(reading.name)}">${escapeHtml(reading.name)}</div>
+            <div class="room-name" title="${escapeHtml(rm.name)}">${escapeHtml(rm.name)}</div>
             ${humBadge}
           </div>
-          <div class="room-temp ${missing ? "is-missing" : ""}">${valueText}</div>
+          <div class="room-temp ${rm.missing ? "is-missing" : ""}">${valueText}</div>
         </div>
       `;
     }).join("");
 
-    // Attic label (HTML overlay, stacked cleanly in attic triangle)
-    const atticLabel = atticShell ? `
-      <div class="attic-label-overlay${atticReading.entity ? " clickable" : ""}"
-           ${atticReading.entity ? `data-entity="${escapeHtml(atticReading.entity)}" title="${escapeHtml(atticReading.entity)}"` : ""}
-           style="left:${pct(atticShell.x, w)}%;top:${pct(atticShell.y + atticShell.h * 0.34, h)}%;width:${pct(atticShell.w, w)}%;height:${pct(atticShell.h * 0.58, h)}%;">
-        <span class="attic-name">${escapeHtml(atticReading.name || "Attic")}</span>
-        <span class="attic-temp">${escapeHtml(atticReading.display)}</span>
+    const rl = model.meta?.roofLabel;
+    const atticLabel = rl ? `
+      <div class="attic-label-overlay${rl.entity ? " clickable" : ""}"
+           ${rl.entity ? `data-entity="${escapeHtml(rl.entity)}" title="${escapeHtml(rl.entity)}"` : ""}
+           style="left:${pct(rl.x, w)}%;top:${pct(rl.y, h)}%;width:${pct(rl.w, w)}%;height:${pct(rl.h, h)}%;">
+        <span class="attic-name">${escapeHtml(rl.name)}</span>
+        <span class="attic-temp">${escapeHtml(rl.display)}</span>
       </div>
     ` : "";
 
@@ -1747,25 +1775,53 @@ class HouseTempCard extends HTMLElement {
     if (!this._config || !this.shadowRoot) return;
 
     const outside = getEntityDisplay(this._hass, this._config.outside_entity, this._config.temperature_unit || "°C");
+    const house = this._config.source === "hass"
+      ? resolveRegistryHouse(this._hass, this._config)
+      : resolveLegacyHouse(this._config);
+    house.rooms = house.rooms.map((r) => this._hydrateSpec(r));
 
-    // Collect readings for stats (only enabled zones, excluding nothing; attic counts too).
-    const allReadings = [];
-    for (const zone of ["attic", "upper", "left", "ground", "right", "basement"]) {
-      if (!isZoneEnabled(zone, this._config.structure)) continue;
-      for (const r of this._getZoneReadings(zone)) allReadings.push(r);
+    const thresholds = this._config.thresholds;
+    let roofStyle;
+    let atticReading = null;
+    if (this._config.source === "hass") {
+      const topFloorId = house.floors[0]?.id;
+      const vals = house.rooms
+        .filter((r) => r.floorId === topFloorId && typeof r.value === "number")
+        .map((r) => r.value);
+      const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+      roofStyle = getThermalStyle(avg, thresholds);
+    } else {
+      atticReading = house.rooms.find((r) => r.zone === "attic" && r.index === 0) || null;
+      roofStyle = getThermalStyle(atticReading ? atticReading.value : null, thresholds);
     }
-    const stats = computeStats(allReadings);
-    const atticReading = this._getRoomReading("attic", 0);
 
-    const canvas = this._renderHouseFromModel();
+    let model;
+    if (this._config.source === "hass") {
+      model = solveFloorsLayout(house, this._config, { roofStyle });
+    } else {
+      const hydratedRooms = {};
+      for (const zone of ZONE_ORDER) hydratedRooms[zone] = [];
+      for (const r of house.rooms) {
+        if (hydratedRooms[r.zone]) hydratedRooms[r.zone][r.index] = r;
+      }
+      model = solveHouseLayout(
+        { ...this._config, rooms: hydratedRooms },
+        { roofStyle, atticReading }
+      );
+    }
+
+    const emptyNotice = model.meta?.empty
+      ? `<div class="empty-state">No floors found in Home Assistant. Set up Floors and Rooms under <strong>Settings → Areas &amp; Zones</strong>, or switch the card to Legacy manual mode.</div>`
+      : "";
 
     this.shadowRoot.innerHTML = `
       <style>${this._styles()}</style>
       <ha-card>
         <div class="card-inner">
           ${this._renderHeader(outside)}
+          ${emptyNotice}
           <div class="house-viewport">
-            ${canvas}
+            ${this._renderHouseFromModel(model)}
           </div>
         </div>
       </ha-card>
@@ -1784,121 +1840,19 @@ class HouseTempCard extends HTMLElement {
     });
   }
 
-  _scheduleScaleHouse() {
-    // Scale the house to fit the available width (no horizontal scrollbars).
-    if (typeof requestAnimationFrame !== "function") return;
-    requestAnimationFrame(() => {
-      this._scaleHouse();
-      // Second pass after layout settles (fonts/HA panel sizing).
-      setTimeout(() => this._scaleHouse(), 60);
-    });
-  }
-
-  _scaleHouse() {
-    const viewport = this.shadowRoot?.getElementById("house-scale-viewport");
-    const inner = this.shadowRoot?.getElementById("house-scale-inner");
-    const canvas = inner?.querySelector(".house-canvas");
-    if (!viewport || !inner || !canvas) return;
-
-    // Reset to natural size for measurement.
-    inner.style.transform = "none";
-    inner.style.width = "max-content";
-    inner.style.height = "auto";
-    viewport.style.height = "auto";
-
-    const available = Math.floor(viewport.clientWidth || viewport.getBoundingClientRect().width || 0);
-    // Measure the real content width. inner is max-content so scrollWidth is stable.
-    const naturalW = Math.ceil(Math.max(inner.scrollWidth, canvas.scrollWidth, canvas.offsetWidth, 0));
-    const naturalH = Math.ceil(Math.max(inner.scrollHeight, canvas.scrollHeight, canvas.offsetHeight, 0));
-    if (!available || !naturalW || !naturalH) return;
-
-    const scale = Math.min(1, available / naturalW);
-    const targetH = Math.ceil(naturalH * scale);
-
-    // Guard against feedback loops (viewport height changes trigger observer).
-    const prev = this._houseScaleState;
-    if (prev && prev.available === available && prev.naturalW === naturalW && prev.naturalH === naturalH && prev.scale === scale) {
-      if (scale >= 1) {
-        inner.style.transform = "none";
-        inner.style.width = "max-content";
-        inner.style.height = "auto";
-        viewport.style.height = "auto";
-      } else {
-        inner.style.width = `${naturalW}px`;
-        inner.style.height = `${naturalH}px`;
-        inner.style.transform = `scale(${scale})`;
-        viewport.style.height = `${targetH}px`;
-      }
-      return;
-    }
-    this._houseScaleState = { available, naturalW, naturalH, scale };
-
-    if (scale >= 1) {
-      // Fits naturally: no scaling, no forced empty space.
-      inner.style.transform = "none";
-      inner.style.width = "max-content";
-      inner.style.height = "auto";
-      viewport.style.height = "auto";
-      this._ensureHouseResizeObserver();
-      return;
-    }
-
-    inner.style.width = `${naturalW}px`;
-    inner.style.height = `${naturalH}px`;
-    inner.style.transform = `scale(${scale})`;
-    viewport.style.height = `${targetH}px`;
-
-    this._ensureHouseResizeObserver();
-  }
-
-  _ensureHouseResizeObserver() {
-    const viewport = this.shadowRoot?.getElementById("house-scale-viewport");
-    if (!viewport || typeof ResizeObserver === "undefined") return;
-    if (this._houseResizeObserver && this._houseResizeObservedEl === viewport) return;
-
-    if (this._houseResizeObserver) {
-      try { this._houseResizeObserver.disconnect(); } catch (_) {}
-    }
-    this._houseResizeObservedEl = viewport;
-    this._houseResizeObserver = new ResizeObserver((entries) => {
-      const entry = entries && entries[0];
-      const width = Math.floor(entry?.contentRect?.width || viewport.clientWidth || 0);
-      if (!width) return;
-      if (this._houseScaleLastWidth === width) return; // ignore height-only changes
-      this._houseScaleLastWidth = width;
-      if (this._houseScaleRaf) cancelAnimationFrame(this._houseScaleRaf);
-      this._houseScaleRaf = requestAnimationFrame(() => this._scaleHouse());
-    });
-    this._houseResizeObserver.observe(viewport);
-  }
-
-  disconnectedCallback() {
-    if (this._houseResizeObserver) {
-      try { this._houseResizeObserver.disconnect(); } catch (_) {}
-      this._houseResizeObserver = null;
-      this._houseResizeObservedEl = null;
-    }
-    if (this._houseScaleRaf) {
-      cancelAnimationFrame(this._houseScaleRaf);
-      this._houseScaleRaf = null;
-    }
-  }
-
   _styles() {
     return `
       :host {
         display: block;
         --htc-bg: var(--ha-card-background, #16171a);
-        --htc-surface: #16171a;
         --htc-surface-2: rgba(255,255,255,0.04);
         --htc-border: rgba(255,255,255,0.08);
-        --htc-border-strong: rgba(255,255,255,0.28);
         --htc-text: #f1f5f9;
         --htc-muted: rgba(255,255,255,0.62);
         --htc-muted-2: rgba(255,255,255,0.42);
         --htc-accent: #38bdf8;
         color: var(--htc-text);
-        font-family: var(--ha-card-header-font-family, var(--primary-font-family, 'Inter', system-ui, -apple-system, sans-serif));
+        font-family: var(--ha-card-header-font-family, var(--primary-font-family, "Inter", system-ui, -apple-system, sans-serif));
       }
       ha-card {
         background: var(--htc-bg);
@@ -1912,11 +1866,19 @@ class HouseTempCard extends HTMLElement {
         padding: 18px 20px 16px;
         box-sizing: border-box;
         overflow-x: clip;
-        overflow-y: visible;
       }
-
-      /* New SVG + HTML overlay layout */
       .house-viewport { width: 100%; overflow: hidden; }
+      .empty-state {
+        padding: 18px;
+        margin-bottom: 12px;
+        border: 1px dashed rgba(255,255,255,0.18);
+        border-radius: 10px;
+        color: var(--htc-muted);
+        font-size: 12px;
+        line-height: 1.5;
+        text-align: center;
+      }
+      .empty-state strong { color: var(--htc-text); }
       .house-stage {
         position: relative;
         width: 100%;
@@ -1962,6 +1924,7 @@ class HouseTempCard extends HTMLElement {
         width: 100%;
         font-size: clamp(9px, 1.35cqw, 12px);
         font-weight: 500;
+        color: #e5e7eb;
         line-height: 1.2;
         white-space: normal;
         overflow: hidden;
@@ -1975,16 +1938,19 @@ class HouseTempCard extends HTMLElement {
         width: 100%;
         font-size: clamp(13px, 2.35cqw, 20px);
         font-weight: 700;
+        color: #ffffff;
         line-height: 1.1;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .room-tile .room-temp.is-missing {
         font-size: clamp(9px, 1.4cqw, 11px);
-      }
-      .room-tile.clickable { cursor: pointer; }
-      .room-tile.clickable:hover {
-        filter: brightness(1.08);
-        box-shadow: inset 0 0 0 1px rgba(255,255,255,0.2);
-        z-index: 2;
+        font-weight: 600;
+        color: #94a3b8;
+        text-transform: capitalize;
       }
       .attic-label-overlay {
         position: absolute;
@@ -1996,46 +1962,53 @@ class HouseTempCard extends HTMLElement {
         pointer-events: none;
         color: #fff;
         text-shadow: 0 1px 6px rgba(0,0,0,0.75);
-        font-size: clamp(10px, 1.5cqw, 13px);
         padding: 0 8px;
         box-sizing: border-box;
       }
       .attic-label-overlay .attic-name {
-        font-weight: 500;
-        color: rgba(255,255,255,0.82);
         font-size: clamp(9px, 1.3cqw, 12px);
+        font-weight: 600;
+        color: rgba(255,255,255,0.95);
+        line-height: 1.2;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       .attic-label-overlay .attic-temp {
-        font-weight: 700;
         font-size: clamp(13px, 2.2cqw, 18px);
+        font-weight: 700;
         line-height: 1.1;
+        font-variant-numeric: tabular-nums;
       }
-      .attic-label-overlay.clickable { pointer-events: auto; cursor: pointer; }
-      .attic-label-overlay .attic-name { font-weight: 600; color: rgba(255,255,255,0.95); }
-      .attic-label-overlay .attic-temp { font-weight: 700; }
+      .attic-label-overlay.clickable { pointer-events: auto; }
+      .clickable { cursor: pointer; }
+      .clickable:focus-visible { outline: 2px solid var(--htc-accent); outline-offset: 2px; }
+      .clickable:hover { filter: brightness(1.08); }
 
-      /* Top row */
-      .top-row {
+      /* Header */
+      .card-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
-        margin-bottom: 14px;
+        gap: 12px;
+        margin-bottom: 12px;
         flex-wrap: wrap;
       }
-      .chip {
-        display: inline-flex;
+      .header-right {
+        display: flex;
         align-items: center;
-        padding: 4px 10px;
-        border-radius: 999px;
-        background: rgba(56, 189, 248, 0.12);
-        border: 1px solid rgba(56, 189, 248, 0.28);
-        color: #7dd3fc;
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-        white-space: nowrap;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .title-block { min-width: 0; }
+      .card-title {
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 1.2;
+        color: #f8fafc;
+        letter-spacing: -0.01em;
+        margin: 0;
       }
       .legend {
         display: flex;
@@ -2062,43 +2035,6 @@ class HouseTempCard extends HTMLElement {
       .dot-comfort { background: #22c55e; }
       .dot-warm { background: #f59e0b; }
       .dot-hot { background: #ef4444; }
-
-      /* Header */
-      .card-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        margin-bottom: 12px;
-        flex-wrap: wrap;
-      }
-      .header-right {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        flex-wrap: wrap;
-      }
-      .title-block { min-width: 0; }
-      .card-title {
-        font-size: 18px;
-        font-weight: 600;
-        line-height: 1.2;
-        color: #f8fafc;
-        letter-spacing: -0.01em;
-        margin: 0;
-      }
-      .card-subtitle {
-        margin-top: 4px;
-        font-size: 12px;
-        color: var(--htc-muted);
-        line-height: 1.3;
-      }
-      .badges {
-        display: flex;
-        align-items: stretch;
-        gap: 8px;
-        flex-shrink: 0;
-      }
       .badge {
         padding: 7px 10px;
         border-radius: 10px;
@@ -2124,297 +2060,10 @@ class HouseTempCard extends HTMLElement {
         white-space: nowrap;
       }
       .badge-value-outside { color: #7dd3fc; }
-      .badge-value-avg { color: #86efac; }
-
-      /* Canvas / structure */
-      .house-canvas {
-        padding: 8px 6px 10px;
-        user-select: none;
-        overflow: visible;
-        width: max-content;
-        max-width: none;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-      }
-      .house-scale-viewport {
-        width: 100%;
-        overflow-x: clip;
-        overflow-y: hidden;
-        position: relative;
-      }
-      .house-scale-inner {
-        display: block;
-        width: max-content;
-        transform-origin: top left;
-        will-change: transform;
-      }
-      .upper-block {
-        display: flex;
-        justify-content: center;
-        width: 100%;
-        min-width: min-content;
-      }
-      .upper-block-inner {
-        display: flex;
-        flex-direction: column;
-        align-items: stretch;
-        width: max-content;
-        min-width: min-content;
-        max-width: 100%;
-      }
-      .upper-block-inner .house-shell {
-        width: auto;
-        min-width: min-content;
-      }
-      .house-grid {
-        display: grid;
-        gap: 0;
-        width: max-content;
-        min-width: min-content;
-        max-width: none;
-        align-items: end;
-      }
-      .align-end { align-items: end; }
-
-      .house-shell {
-        position: relative;
-        border-left: 3px solid rgba(255,255,255,0.25);
-        border-right: 3px solid rgba(255,255,255,0.25);
-        border-bottom: 4px solid rgba(255,255,255,0.35);
-        background: linear-gradient(180deg, rgba(255,255,255,0.02) 0%, rgba(0,0,0,0.20) 100%);
-        padding: 6px;
-        box-sizing: border-box;
-        min-width: min-content;
-      }
-      .house-shell.border-top {
-        border-top: 2px solid rgba(255,255,255,0.25);
-      }
-      .ground-line {
-        position: relative;
-      }
-      .ground-line::before,
-      .ground-line::after {
-        content: "";
-        position: absolute;
-        bottom: -2px;
-        width: 22px;
-        height: 3px;
-        background: repeating-linear-gradient(
-          -45deg,
-          rgba(163, 163, 163, 0.45),
-          rgba(163, 163, 163, 0.45) 3px,
-          transparent 3px,
-          transparent 6px
-        );
-        pointer-events: none;
-      }
-      .ground-line::before { left: -25px; }
-      .ground-line::after { right: -25px; }
-
-      .wing-shell {
-        background: rgba(255,255,255,0.02);
-        padding: 6px;
-        box-sizing: border-box;
-        min-width: min-content;
-      }
-      .border-top { border-top: 2px solid rgba(255,255,255,0.25); }
-      .border-right { border-right: 2px solid rgba(255,255,255,0.25); }
-      .border-left { border-left: 2px solid rgba(255,255,255,0.30); }
-      .border-bottom { border-bottom: 2px solid rgba(255,255,255,0.25); }
-      .border-bottom-thick { border-bottom: 4px solid rgba(255,255,255,0.30); }
-
-      .basement-shell {
-        border-left: 2px solid rgba(255,255,255,0.20);
-        border-right: 2px solid rgba(255,255,255,0.20);
-        border-bottom: 2px solid rgba(255,255,255,0.20);
-        border-radius: 0 0 12px 12px;
-        background: rgba(0,0,0,0.30);
-        padding: 6px;
-        box-sizing: border-box;
-        min-width: min-content;
-      }
-      .basement-wrap {
-        padding: 0;
-        min-width: 0;
-        box-sizing: border-box;
-      }
-      .basement-empty {
-        min-height: 0;
-        background: transparent;
-        border: none;
-      }
-
-      .wing-col-left, .wing-col-right {
-        display: flex;
-        flex-direction: column;
-        justify-content: flex-end;
-        min-width: 0;
-      }
-      .wing-roof-svg {
-        width: 100%;
-        height: 26px;
-        display: block;
-        overflow: visible;
-      }
-      .split-right-roof {
-        display: flex;
-        flex-direction: column;
-        justify-content: flex-end;
-        min-width: 0;
-      }
-
-      /* Roof / attic */
-      .attic-wrap {
-        position: relative;
-        width: 100%;
-      }
-      .roof-svg {
-        width: 100%;
-        height: auto;
-        display: block;
-        overflow: visible;
-      }
-      .attic-label {
-        position: absolute;
-        left: 0;
-        right: 0;
-        bottom: 8px;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 2px;
-        pointer-events: none;
-        text-align: center;
-        padding: 0 10px;
-      }
-      .attic-name {
-        font-size: 10px;
-        font-weight: 500;
-        color: #d4d4d8;
-        line-height: 1.2;
-        text-shadow: 0 1px 2px rgba(0,0,0,0.6);
-        max-width: 100%;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .attic-temp {
-        font-size: 14px;
-        font-weight: 700;
-        color: #ffffff;
-        line-height: 1.1;
-        font-variant-numeric: tabular-nums;
-        text-shadow: 0 1px 2px rgba(0,0,0,0.6);
-      }
-
-      /* Zone / rooms */
-      .zone-grid {
-        display: flex;
-        gap: 6px;
-        width: 100%;
-        min-width: min-content;
-        align-items: stretch;
-      }
-      .zone-empty {
-        border: 1px dashed rgba(255,255,255,0.15);
-        border-radius: 10px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: #6b7280;
-        font-size: 11px;
-        padding: 8px;
-        box-sizing: border-box;
-        background: rgba(255,255,255,0.01);
-        min-width: 84px;
-      }
-      .room-cell {
-        border: 1px solid rgba(255,255,255,0.2);
-        border-radius: 10px;
-        padding: 10px 10px 9px;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 8px;
-        min-width: 0;
-        box-sizing: border-box;
-        overflow: hidden;
-        transition: filter 0.15s ease, transform 0.1s ease;
-      }
-      .room-cell:hover {
-        filter: brightness(1.12);
-      }
-      .room-name {
-        font-size: 11px;
-        font-weight: 500;
-        color: #e5e7eb;
-        line-height: 1.3;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        display: -webkit-box;
-        -webkit-line-clamp: 2;
-        -webkit-box-orient: vertical;
-        white-space: normal;
-        min-width: 0;
-        word-break: break-word;
-      }
-      .room-temp {
-        font-size: 18px;
-        font-weight: 700;
-        color: #ffffff;
-        line-height: 1.15;
-        font-variant-numeric: tabular-nums;
-        letter-spacing: -0.01em;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .room-temp.is-missing {
-        font-size: 12px;
-        font-weight: 600;
-        color: #94a3b8;
-        text-transform: capitalize;
-      }
-
-      .clickable {
-        cursor: pointer;
-      }
-      .clickable:focus-visible {
-        outline: 2px solid var(--htc-accent);
-        outline-offset: 2px;
-      }
-
-      /* Footer */
-      .footer {
-        margin-top: 12px;
-        padding-top: 12px;
-        border-top: 1px solid var(--htc-border);
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        flex-wrap: wrap;
-        font-size: 12px;
-        color: var(--htc-muted);
-      }
-      .footer strong {
-        font-weight: 600;
-      }
-      .coldest { color: #93c5fd; }
-      .warmest { color: #fcd34d; }
 
       @media (max-width: 640px) {
         .card-inner { padding: 14px; }
-        .card-header {
-          flex-direction: column;
-          align-items: flex-start;
-        }
-        .badges { width: 100%; }
-        .badge { flex: 1; }
-        .room-temp { font-size: 16px; }
-        .house-canvas { padding: 6px 0 8px; }
-        .ground-line::before, .ground-line::after { display: none; }
+        .card-header { flex-direction: column; align-items: flex-start; }
         .legend { gap: 8px; }
       }
     `;
@@ -2423,15 +2072,31 @@ class HouseTempCard extends HTMLElement {
 
 /* --- src/house-temp-card-editor.js --- */
 const GENERAL_SCHEMA = [
+  {
+    name: "source",
+    selector: {
+      select: {
+        mode: "dropdown",
+        options: [
+          { value: "auto", label: "Auto (HA Floors & Rooms, legacy fallback)" },
+          { value: "hass", label: "Home Assistant Floors & Rooms" },
+          { value: "legacy", label: "Legacy manual rooms" },
+        ],
+      },
+    },
+  },
   { name: "title", selector: { text: {} } },
   { name: "outside_entity", selector: { entity: { domain: "sensor" } } },
   { name: "temperature_unit", selector: { text: {} } },
+  { name: "max_width", selector: { number: { min: 0, max: 4000, step: 10, mode: "box", unit_of_measurement: "px" } } },
 ];
 
 const GENERAL_LABELS = {
+  source: "Data source",
   title: "Card Title",
   outside_entity: "Outside Temperature Sensor (optional)",
   temperature_unit: "Temperature Unit Override (optional, e.g. °C)",
+  max_width: "Maximum width in px (0 = full width)",
 };
 
 const THRESHOLD_SCHEMA = [
@@ -2480,7 +2145,9 @@ class HouseTempCardEditor extends HTMLElement {
     this._yamlDraft = "";
     this._yamlError = "";
     this._collapsedZones = new Set();
+    this._collapsedHassFloors = new Set();
     this._lastRoomsSig = "";
+    this._lastFloorsSig = "";
   }
 
   setConfig(config) {
@@ -2502,6 +2169,13 @@ class HouseTempCardEditor extends HTMLElement {
     this.shadowRoot.querySelectorAll("ha-selector").forEach((el) => {
       el.hass = hass;
     });
+    if (this._config?.source !== "legacy") {
+      const sig = this._getFloorsSig();
+      if (sig !== this._lastFloorsSig) {
+        this._lastFloorsSig = sig;
+        this._sync();
+      }
+    }
   }
 
   _emitConfig() {
@@ -2538,6 +2212,63 @@ class HouseTempCardEditor extends HTMLElement {
     });
     this._sync();
     this._emitConfig();
+  }
+
+  _updateFloors(patch) {
+    this._config = cloneConfig({
+      ...this._config,
+      floors: { ...this._config.floors, ...patch },
+    });
+    this._sync();
+    this._emitConfig();
+  }
+
+  _setFloorOverride(floorId, patch, rerender = true) {
+    const floors = deepClone(this._config.floors);
+    floors.overrides = { ...(floors.overrides || {}) };
+    const next = { ...(floors.overrides[floorId] || {}), ...patch };
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === "" || v === undefined || v === null) delete next[k];
+    }
+    if (Object.keys(next).length) floors.overrides[floorId] = next;
+    else delete floors.overrides[floorId];
+    this._config = cloneConfig({ ...this._config, floors });
+    if (rerender) this._renderFloorsEditor();
+    this._refreshYamlPreview();
+    this._emitConfig();
+  }
+
+  _setAreaOverride(floorId, areaId, patch, rerender = false) {
+    const floors = deepClone(this._config.floors);
+    floors.overrides = { ...(floors.overrides || {}) };
+    const floorOverride = { ...(floors.overrides[floorId] || {}) };
+    const areas = { ...(floorOverride.areas || {}) };
+    const next = { ...(areas[areaId] || {}), ...patch };
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === "" || v === undefined || v === null || (k === "size" && Number(v) === 1)) delete next[k];
+    }
+    if (Object.keys(next).length) areas[areaId] = next;
+    else delete areas[areaId];
+    if (Object.keys(areas).length) floorOverride.areas = areas;
+    else delete floorOverride.areas;
+    if (Object.keys(floorOverride).length) floors.overrides[floorId] = floorOverride;
+    else delete floors.overrides[floorId];
+    this._config = cloneConfig({ ...this._config, floors });
+    if (rerender) this._renderFloorsEditor();
+    this._refreshYamlPreview();
+    this._emitConfig();
+  }
+
+  _moveFloorOrder(floorId, delta) {
+    const ordered = getHassFloors(this._hass).map((f) => f.floor_id);
+    const current = (this._config.floors?.order || []).filter((id) => ordered.includes(id));
+    const effective = current.length ? [...current, ...ordered.filter((id) => !current.includes(id))] : ordered;
+    const idx = effective.indexOf(floorId);
+    const target = idx + delta;
+    if (idx < 0 || target < 0 || target >= effective.length) return;
+    const [item] = effective.splice(idx, 1);
+    effective.splice(target, 0, item);
+    this._updateFloors({ order: effective });
   }
 
   _setRoom(zone, index, patch) {
@@ -2620,9 +2351,23 @@ class HouseTempCardEditor extends HTMLElement {
 
         <div class="divider"></div>
 
-        <div class="section">
+        <div class="section" id="floors-section">
           <div class="section-header">
-            <h3 class="section-title">Structure</h3>
+            <h3 class="section-title">Home Assistant Floors &amp; Rooms</h3>
+          </div>
+          <p class="section-hint">Floors and rooms are read automatically from Home Assistant (Settings → Areas &amp; Zones). Temperature and humidity sensors are auto-detected from each area's sensor setting and its assigned entities.</p>
+          <label class="toggle-pill">
+            <input type="checkbox" id="toggle-include-unassigned" />
+            Include areas without a floor
+          </label>
+          <div id="floors-editor" class="section" style="gap:10px;"></div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="section" id="legacy-structure-section">
+          <div class="section-header">
+            <h3 class="section-title">Structure (Legacy Manual)</h3>
           </div>
           <p class="section-hint">Choose which floors and side wings are visible. Rooms inside hidden sections are kept in config but not shown.</p>
           <div class="preset-row">
@@ -2668,9 +2413,9 @@ class HouseTempCardEditor extends HTMLElement {
 
         <div class="divider"></div>
 
-        <div class="section">
+        <div class="section" id="legacy-rooms-section">
           <div class="section-header">
-            <h3 class="section-title">Rooms &amp; Sensors</h3>
+            <h3 class="section-title">Rooms &amp; Sensors (Legacy Manual)</h3>
           </div>
           <p class="section-hint">Assign one temperature sensor entity per room. Click a room on the card to open more-info.</p>
           <div id="rooms-editor" class="section" style="gap:10px;"></div>
@@ -2702,8 +2447,10 @@ class HouseTempCardEditor extends HTMLElement {
     generalForm.hass = this._hass;
     generalForm.addEventListener("value-changed", (e) => {
       e.stopPropagation();
+      const prevSource = this._config?.source;
       const v = e.detail.value || {};
       this._config = cloneConfig({ ...this._config, ...v });
+      if (this._config.source !== prevSource) this._sync();
       this._emitConfig();
       this._refreshYamlPreview();
     });
@@ -2741,6 +2488,10 @@ class HouseTempCardEditor extends HTMLElement {
       this._updateStructure("basement_align", e.target.value);
     });
 
+    this.shadowRoot.getElementById("toggle-include-unassigned").addEventListener("change", (e) => {
+      this._updateFloors({ include_unassigned: !!e.target.checked });
+    });
+
     // YAML/JSON fallback
     this.shadowRoot.getElementById("refresh-yaml-btn").addEventListener("click", () => {
       this._refreshYamlPreview(true);
@@ -2753,13 +2504,23 @@ class HouseTempCardEditor extends HTMLElement {
   _sync() {
     if (!this._config || !this._initialized) return;
 
+    const isLegacy = this._config.source === "legacy";
+    const floorsSection = this.shadowRoot.getElementById("floors-section");
+    const legacyStructure = this.shadowRoot.getElementById("legacy-structure-section");
+    const legacyRooms = this.shadowRoot.getElementById("legacy-rooms-section");
+    if (floorsSection) floorsSection.style.display = isLegacy ? "none" : "";
+    if (legacyStructure) legacyStructure.style.display = isLegacy ? "" : "none";
+    if (legacyRooms) legacyRooms.style.display = isLegacy ? "" : "none";
+
     const generalForm = this.shadowRoot.getElementById("general-form");
     if (generalForm) {
       generalForm.hass = this._hass;
       generalForm.data = {
+        source: this._config.source || "auto",
         title: this._config.title || "",
         outside_entity: this._config.outside_entity || "",
         temperature_unit: this._config.temperature_unit || "",
+        max_width: this._config.max_width || 0,
       };
     }
 
@@ -2769,36 +2530,317 @@ class HouseTempCardEditor extends HTMLElement {
       thresholdForm.data = { ...this._config.thresholds };
     }
 
-    // Layout preset
-    const presetSel = this.shadowRoot.getElementById("layout-preset");
-    if (presetSel) presetSel.value = LAYOUT_PRESETS[this._config.layout] ? this._config.layout : "extension";
+    if (!isLegacy) {
+      const includeToggle = this.shadowRoot.getElementById("toggle-include-unassigned");
+      if (includeToggle) includeToggle.checked = !!this._config.floors?.include_unassigned;
+      const sig = this._getFloorsSig();
+      if (sig !== this._lastFloorsSig) {
+        this._lastFloorsSig = sig;
+        this._renderFloorsEditor();
+      }
+    }
 
-    // Structure toggles
-    this._setToggle("toggle-upper_floor", this._config.structure.upper_floor);
-    this._setToggle("toggle-basement", this._config.structure.basement);
-    this._setToggle("toggle-left_wing", this._config.structure.left_wing);
-    this._setToggle("toggle-right_wing", this._config.structure.right_wing);
+    if (isLegacy) {
+      // Layout preset
+      const presetSel = this.shadowRoot.getElementById("layout-preset");
+      if (presetSel) presetSel.value = LAYOUT_PRESETS[this._config.layout] ? this._config.layout : "extension";
 
-    const alignSel = this.shadowRoot.getElementById("basement-align");
-    if (alignSel) alignSel.value = this._config.structure.basement_align || "middle";
+      // Structure toggles
+      this._setToggle("toggle-upper_floor", this._config.structure.upper_floor);
+      this._setToggle("toggle-basement", this._config.structure.basement);
+      this._setToggle("toggle-left_wing", this._config.structure.left_wing);
+      this._setToggle("toggle-right_wing", this._config.structure.right_wing);
 
-    const roomsSig = this._getRoomsStructureSig();
-    const roomsEditor = this.shadowRoot.getElementById("rooms-editor");
-    const canPatchInPlace =
-      roomsEditor &&
-      roomsSig === this._lastRoomsSig &&
-      typeof roomsEditor.querySelector === "function" &&
-      roomsEditor.querySelector(".room-card");
+      const alignSel = this.shadowRoot.getElementById("basement-align");
+      if (alignSel) alignSel.value = this._config.structure.basement_align || "middle";
+    }
 
-    if (canPatchInPlace) {
-      this._syncRoomsInPlace(roomsEditor);
-    } else {
-      this._renderRoomsEditor();
+    if (isLegacy) {
+      const roomsSig = this._getRoomsStructureSig();
+      const roomsEditor = this.shadowRoot.getElementById("rooms-editor");
+      const canPatchInPlace =
+        roomsEditor &&
+        roomsSig === this._lastRoomsSig &&
+        typeof roomsEditor.querySelector === "function" &&
+        roomsEditor.querySelector(".room-card");
+
+      if (canPatchInPlace) {
+        this._syncRoomsInPlace(roomsEditor);
+      } else {
+        this._renderRoomsEditor();
+      }
     }
     this._refreshYamlPreview();
   }
 
+  _getFloorsSig() {
+    const fc = this._config?.floors || {};
+    const shape = {};
+    for (const [fid, fo] of Object.entries(fc.overrides || {})) {
+      const areas = {};
+      for (const [aid, ao] of Object.entries(fo.areas || {})) {
+        if (ao.hidden !== undefined || ao.size !== undefined) {
+          areas[aid] = { hidden: !!ao.hidden, size: ao.size || 1 };
+        }
+      }
+      shape[fid] = { hidden: !!fo.hidden, areas };
+    }
+    return `${this._config?.source || "auto"}|${getRegistrySignature(this._hass)}|${JSON.stringify({
+      include_unassigned: !!fc.include_unassigned,
+      hidden: fc.hidden || [],
+      hidden_areas: fc.hidden_areas || [],
+      order: fc.order || [],
+      area_order: fc.area_order || [],
+      shape,
+    })}`;
+  }
+
+  _renderHassAreaRow(floorId, area, areaOverride, resolved, hidden) {
+    const key = `${floorId}|${area.area_id}`;
+    const name = (areaOverride?.name || "").replace(/"/g, "&quot;");
+    const entity = (areaOverride?.entity || "").replace(/"/g, "&quot;");
+    const humidityEntity = (areaOverride?.humidity_entity || "").replace(/"/g, "&quot;");
+    const size = Math.max(1, Math.min(6, Number(areaOverride?.size) || 1));
+    const sizeOptions = [1, 2, 3, 4, 5, 6].map((n) => {
+      const labels = { 1: "S", 2: "M", 3: "L", 4: "XL", 5: "XL+", 6: "XXL" };
+      return `<button type="button" class="size-seg${n === size ? " active" : ""}" data-hass-size="${escapeHtml(key)}" data-hass-size-value="${n}" title="Width ${n}">${labels[n]}</button>`;
+    }).join("");
+    return `
+      <div class="room-card${hidden ? " is-hidden" : ""}">
+        <div class="room-card-top">
+          <input class="native-input room-name-input" type="text" value="${name}"
+            placeholder="${escapeHtml(area.name || area.area_id)} (from Home Assistant)"
+            aria-label="Room name override" data-hass-area-name="${escapeHtml(key)}" />
+          <label class="toggle-pill">
+            <input type="checkbox" data-hass-area-visible="${escapeHtml(key)}" ${hidden ? "" : "checked"} />
+            Show
+          </label>
+        </div>
+        <div class="room-fields">
+          <div class="field">
+            <label>Temperature sensor <span class="auto-hint">Auto: ${escapeHtml(resolved?.entity || "none found")}</span></label>
+            <div class="entity-picker-host"
+              data-hass-entity-key="${escapeHtml(key)}"
+              data-hass-entity-kind="entity"
+              data-hass-entity-value="${entity}"></div>
+          </div>
+          <div class="field">
+            <label>Humidity sensor (optional) <span class="auto-hint">Auto: ${escapeHtml(resolved?.humidity_entity || "none found")}</span></label>
+            <div class="entity-picker-host"
+              data-hass-entity-key="${escapeHtml(key)}"
+              data-hass-entity-kind="humidity_entity"
+              data-hass-entity-value="${humidityEntity}"></div>
+          </div>
+          <div class="size-row">
+            <span class="field-label size-row-label">Width</span>
+            <div class="size-segments" role="group" aria-label="Room width">${sizeOptions}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  _renderHassFloorBlock({ id, name, level, areas, floorOverride, hidden, canMove, isFirst, isLast, resolvedByKey, hiddenAreas, isUnassigned }) {
+    const label = floorOverride?.name || name || id;
+    const collapsed = this._collapsedHassFloors.has(id);
+    const levelText = isUnassigned
+      ? "No floor assigned"
+      : (typeof level === "number" ? `Level ${level}` : "No level");
+    const chevron = collapsed
+      ? `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z"/></svg>`
+      : `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z"/></svg>`;
+    const rows = areas.length
+      ? areas.map((area) => this._renderHassAreaRow(id, area, floorOverride?.areas?.[area.area_id], resolvedByKey.get(`${id}::${area.area_id}`), hiddenAreas.has(area.area_id) || !!floorOverride?.areas?.[area.area_id]?.hidden)).join("")
+      : `<div class="empty-rooms">No rooms/areas assigned to this floor in Home Assistant.</div>`;
+    return `
+      <div class="zone-block${hidden ? " is-hidden" : ""}" data-hass-floor="${escapeHtml(id)}">
+        <div class="zone-block-header">
+          <button type="button" class="zone-collapse-btn" data-toggle-hass-floor="${escapeHtml(id)}" aria-expanded="${collapsed ? "false" : "true"}">
+            <span class="zone-chevron">${chevron}</span>
+            <span class="zone-name">${escapeHtml(label)}</span>
+            <span class="zone-count">${levelText} · ${areas.length} room${areas.length === 1 ? "" : "s"}</span>
+          </button>
+          <div class="zone-header-actions">
+            ${canMove ? `
+              <button type="button" class="icon-btn" title="Move up" aria-label="Move floor up" data-hass-floor-move="${escapeHtml(id)}" data-hass-floor-delta="-1" ${isFirst ? "disabled" : ""}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z"/></svg>
+              </button>
+              <button type="button" class="icon-btn" title="Move down" aria-label="Move floor down" data-hass-floor-move="${escapeHtml(id)}" data-hass-floor-delta="1" ${isLast ? "disabled" : ""}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z"/></svg>
+              </button>
+            ` : ""}
+            ${isUnassigned ? "" : `
+              <label class="toggle-pill">
+                <input type="checkbox" data-hass-floor-visible="${escapeHtml(id)}" ${hidden ? "" : "checked"} />
+                Show
+              </label>
+            `}
+          </div>
+        </div>
+        ${!collapsed ? `
+          <div class="zone-body">
+            <div class="field" style="max-width:360px;">
+              <label>Floor name override (optional)</label>
+              <input class="native-input" type="text" value="${escapeHtml(floorOverride?.name || "")}"
+                placeholder="${escapeHtml(name || id)} (from Home Assistant)"
+                data-hass-floor-name="${escapeHtml(id)}" />
+            </div>
+            ${isUnassigned ? `<div class="section-hint" style="margin:0;">Enable "Include areas without a floor" above to show these areas on the card.</div>` : ""}
+            <div class="room-list">${rows}</div>
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
+
+  _renderFloorsEditor() {
+    const container = this.shadowRoot.getElementById("floors-editor");
+    if (!container) return;
+
+    const floors = getHassFloors(this._hass);
+    const areas = getHassAreas(this._hass);
+    const house = resolveRegistryHouse(this._hass, this._config);
+    const resolvedByKey = new Map(house.rooms.map((r) => [r.key, r]));
+    const fc = this._config.floors || {};
+    const overrides = fc.overrides || {};
+    const hiddenFloors = new Set(fc.hidden || []);
+    const hiddenAreas = new Set(fc.hidden_areas || []);
+    const explicitOrder = (fc.order || []).filter((id) => floors.some((f) => f.floor_id === id));
+    const orderedIds = [...explicitOrder, ...floors.map((f) => f.floor_id).filter((id) => !explicitOrder.includes(id))];
+    const displayFloors = orderedIds.map((id) => floors.find((f) => f.floor_id === id));
+
+    let html = "";
+    if (!displayFloors.length) {
+      html += `<div class="empty-rooms">No Home Assistant floors found. Create floors under Settings → Areas &amp; Zones.</div>`;
+    }
+    displayFloors.forEach((floor, idx) => {
+      html += this._renderHassFloorBlock({
+        id: floor.floor_id,
+        name: floor.name,
+        level: floor.level,
+        areas: areas.filter((a) => a.floor_id === floor.floor_id),
+        floorOverride: overrides[floor.floor_id] || {},
+        hidden: hiddenFloors.has(floor.floor_id) || !!overrides[floor.floor_id]?.hidden,
+        canMove: displayFloors.length > 1,
+        isFirst: idx === 0,
+        isLast: idx === displayFloors.length - 1,
+        resolvedByKey,
+        hiddenAreas,
+        isUnassigned: false,
+      });
+    });
+    const unassigned = areas.filter((a) => !a.floor_id || !floors.some((f) => f.floor_id === a.floor_id));
+    if (unassigned.length) {
+      html += this._renderHassFloorBlock({
+        id: UNASSIGNED_FLOOR_ID,
+        name: "Areas without a floor",
+        level: null,
+        areas: unassigned,
+        floorOverride: overrides[UNASSIGNED_FLOOR_ID] || {},
+        hidden: false,
+        canMove: false,
+        isFirst: true,
+        isLast: true,
+        resolvedByKey,
+        hiddenAreas,
+        isUnassigned: true,
+      });
+    }
+    container.innerHTML = html;
+
+    container.querySelectorAll("[data-toggle-hass-floor]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-toggle-hass-floor");
+        if (this._collapsedHassFloors.has(id)) this._collapsedHassFloors.delete(id);
+        else this._collapsedHassFloors.add(id);
+        this._renderFloorsEditor();
+      });
+    });
+    container.querySelectorAll("[data-hass-floor-visible]").forEach((input) => {
+      input.addEventListener("change", (e) => {
+        const id = input.getAttribute("data-hass-floor-visible");
+        const hidden = !e.target.checked;
+        const current = new Set(this._config.floors?.hidden || []);
+        if (hidden) current.add(id); else current.delete(id);
+        const floors = deepClone(this._config.floors);
+        if (floors.overrides?.[id]?.hidden !== undefined) {
+          delete floors.overrides[id].hidden;
+          if (!Object.keys(floors.overrides[id]).length) delete floors.overrides[id];
+        }
+        this._updateFloors({ hidden: [...current], overrides: floors.overrides || {} });
+      });
+    });
+    container.querySelectorAll("[data-hass-floor-name]").forEach((input) => {
+      const handler = (e) => {
+        this._setFloorOverride(input.getAttribute("data-hass-floor-name"), { name: e.target.value }, false);
+      };
+      input.addEventListener("input", handler);
+      input.addEventListener("change", handler);
+    });
+    container.querySelectorAll("[data-hass-floor-move]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._moveFloorOrder(btn.getAttribute("data-hass-floor-move"), Number(btn.getAttribute("data-hass-floor-delta")));
+      });
+    });
+    container.querySelectorAll("[data-hass-area-visible]").forEach((input) => {
+      input.addEventListener("change", (e) => {
+        const [floorId, areaId] = input.getAttribute("data-hass-area-visible").split("|");
+        const hidden = !e.target.checked;
+        const current = new Set(this._config.floors?.hidden_areas || []);
+        if (hidden) current.add(areaId); else current.delete(areaId);
+        const floors = deepClone(this._config.floors);
+        const areaOverride = floors.overrides?.[floorId]?.areas?.[areaId];
+        if (areaOverride?.hidden !== undefined) {
+          delete areaOverride.hidden;
+          if (!Object.keys(areaOverride).length) delete floors.overrides[floorId].areas[areaId];
+          if (!Object.keys(floors.overrides[floorId].areas).length) delete floors.overrides[floorId].areas;
+          if (!Object.keys(floors.overrides[floorId]).length) delete floors.overrides[floorId];
+        }
+        this._updateFloors({ hidden_areas: [...current], overrides: floors.overrides || {} });
+      });
+    });
+    container.querySelectorAll("[data-hass-area-name]").forEach((input) => {
+      const handler = (e) => {
+        const [floorId, areaId] = input.getAttribute("data-hass-area-name").split("|");
+        this._setAreaOverride(floorId, areaId, { name: e.target.value }, false);
+      };
+      input.addEventListener("input", handler);
+      input.addEventListener("change", handler);
+    });
+    container.querySelectorAll("[data-hass-size]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [floorId, areaId] = btn.getAttribute("data-hass-size").split("|");
+        const size = Math.max(1, Math.min(6, Number(btn.getAttribute("data-hass-size-value")) || 1));
+        this._setAreaOverride(floorId, areaId, { size }, true);
+      });
+    });
+
+    container.querySelectorAll(".entity-picker-host").forEach((host) => {
+      const [floorId, areaId] = host.getAttribute("data-hass-entity-key").split("|");
+      const kind = host.getAttribute("data-hass-entity-kind");
+      const value = host.getAttribute("data-hass-entity-value") || "";
+      const selectorEl = document.createElement("ha-selector");
+      selectorEl.hass = this._hass;
+      selectorEl.selector = {
+        entity: { domain: "sensor", device_class: kind === "humidity_entity" ? "humidity" : "temperature" },
+      };
+      selectorEl.value = value || undefined;
+      selectorEl.label = kind === "humidity_entity" ? "Humidity sensor override" : "Temperature sensor override";
+      selectorEl.required = false;
+      selectorEl.addEventListener("value-changed", (e) => {
+        e.stopPropagation();
+        const newValue = e.detail?.value ?? "";
+        const current = this._config.floors?.overrides?.[floorId]?.areas?.[areaId]?.[kind] || "";
+        if (newValue === current) return;
+        this._setAreaOverride(floorId, areaId, { [kind]: newValue }, false);
+      });
+      host.innerHTML = "";
+      host.appendChild(selectorEl);
+    });
+  }
+
   _getRoomsStructureSig() {
+
     const s = this._config?.structure || {};
     const zones = ZONE_ORDER.map((z) => `${z}:${(this._config?.rooms?.[z] || []).length}`).join("|");
     return `${!!s.upper_floor},${!!s.basement},${!!s.left_wing},${!!s.right_wing}::${zones}`;

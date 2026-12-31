@@ -1,8 +1,21 @@
-export const CARD_VERSION = "1.1.3";
-export const CARD_BUILD_DATE = "2026-12-25";
+export const CARD_VERSION = "2.0.0";
+export const CARD_BUILD_DATE = "2026-12-28";
 
 export const CARD_TAG = "house-temp-card";
 export const EDITOR_TAG = "house-temp-card-editor";
+
+export const SOURCE_MODES = ["auto", "hass", "legacy"];
+
+export const DEFAULT_FLOORS_CONFIG = {
+  include_unassigned: false,
+  hidden: [],
+  hidden_areas: [],
+  area_order: [],
+  order: [],
+  overrides: {},
+};
+
+export const UNASSIGNED_FLOOR_ID = "__unassigned__";
 
 export const ZONE_ORDER = ["attic", "upper", "left", "ground", "right", "basement_left", "basement", "basement_right"];
 

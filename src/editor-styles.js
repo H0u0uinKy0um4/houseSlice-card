@@ -186,6 +186,21 @@ export const EDITOR_STYLES = `
     font-size: 12px;
     color: var(--secondary-text-color);
   }
+  .zone-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .zone-block.is-hidden,
+  .room-card.is-hidden {
+    opacity: 0.55;
+  }
+  .auto-hint {
+    color: var(--secondary-text-color);
+    font-weight: 400;
+    font-size: 11px;
+  }
   .zone-disabled-note {
     font-size: 12px;
     color: var(--secondary-text-color);

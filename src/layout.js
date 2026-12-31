@@ -1,4 +1,4 @@
-import { getBasementSlots, sumRoomSizes } from "./utils.js";
+import { getBasementSlots, getThermalStyle, sumRoomSizes } from "./utils.js";
 
 function clampNum(n, min, max) {
   return Math.min(max, Math.max(min, n));
@@ -10,65 +10,82 @@ function zoneRooms(config, zone) {
 }
 
 function totalUnits(rooms) {
-  const sum = sumRoomSizes(rooms);
-  return Math.max(1, sum);
+  return Math.max(1, sumRoomSizes(rooms));
 }
 
-function splitRows(rooms, maxUnitsPerRow) {
-  if (!Array.isArray(rooms) || rooms.length === 0) return [[]];
-  const rows = [];
-  let current = [];
-  let used = 0;
-  for (const room of rooms) {
-    const size = Math.max(1, Number(room?.size) || 1);
-    if (current.length > 0 && used + size > maxUnitsPerRow) {
-      rows.push(current);
-      current = [];
-      used = 0;
-    }
-    current.push(room);
-    used += size;
-  }
-  if (current.length > 0) rows.push(current);
-  return rows.length ? rows : [[]];
-}
-
-function layoutZoneRows(rooms, x, y, w, h, maxUnitsPerRow, gap = 3, pad = 5) {
-  const innerX = x + pad;
-  const innerY = y + pad;
-  const innerW = Math.max(20, w - pad * 2);
-  const innerH = Math.max(20, h - pad * 2);
-  const rows = splitRows(rooms, maxUnitsPerRow);
-  const rowCount = rows.length;
-  const rowH = (innerH - gap * (rowCount - 1)) / rowCount;
+/** Single horizontal row of room tiles inside a shell; tiles scale by `size` weight. */
+function layoutSingleRow(rooms, shell, gap = 4, pad = 5, zone = "") {
+  if (!shell || !Array.isArray(rooms) || rooms.length === 0) return [];
+  const innerX = shell.x + pad;
+  const innerY = shell.y + pad;
+  const innerW = Math.max(20, shell.w - pad * 2);
+  const innerH = Math.max(20, shell.h - pad * 2);
+  const totalGap = gap * Math.max(0, rooms.length - 1);
+  const availW = Math.max(12 * rooms.length, innerW - totalGap);
+  const unitsTotal = totalUnits(rooms);
   const cells = [];
+  let cursorX = innerX;
 
-  rows.forEach((rowRooms, rowIndex) => {
-    const unitsTotal = totalUnits(rowRooms);
-    const rowY = innerY + rowIndex * (rowH + gap);
-    let cursorX = innerX;
-    rowRooms.forEach((room, idxInRow) => {
-      const size = Math.max(1, Number(room?.size) || 1);
-      const isLast = idxInRow === rowRooms.length - 1;
-      const cellW = isLast ? (innerX + innerW - cursorX) : (innerW * (size / unitsTotal));
-      cells.push({
-        room,
-        zoneIndexOffset: 0, // filled later
-        x: cursorX,
-        y: rowY,
-        w: Math.max(20, cellW - gap),
-        h: rowH,
-      });
-      cursorX += cellW;
-    });
+  rooms.forEach((room, idx) => {
+    const size = Math.max(1, Number(room?.size) || 1);
+    const isLast = idx === rooms.length - 1;
+    const tileW = isLast
+      ? Math.max(12, innerX + innerW - cursorX)
+      : Math.max(12, availW * (size / unitsTotal));
+    cells.push({ ...room, ...(zone ? { zone } : {}), index: idx, size, x: cursorX, y: innerY, w: tileW, h: innerH });
+    cursorX += tileW + gap;
   });
-
-  // Fix horizontal gaps by giving last in each row the remaining width (already done) and
-  // keeping small gaps between cells via w- gap above.
   return cells;
 }
 
-export function solveHouseLayout(config) {
+export function buildChimney(anchor, midTrack) {
+  if (!anchor || !midTrack) return null;
+  const chimneyW = 14;
+  const chimneyX = midTrack.x + midTrack.w * 0.72;
+  const slopeT = (chimneyX + chimneyW / 2 - (midTrack.x + midTrack.w / 2)) / (midTrack.w / 2 + 6);
+  const slopeY = anchor.y + 2 + slopeT * anchor.h;
+  const chimneyY = Math.max(4, slopeY - 24);
+  const chimneyH = Math.max(16, slopeY - chimneyY + 8);
+  return { x: chimneyX, y: chimneyY, w: chimneyW, h: chimneyH };
+}
+
+export function makeRoofShapes(anchor, roofStyle) {
+  const { x, y, w, h } = anchor;
+  const poly = (pts) => pts.map((p) => p.map((n) => Number(n.toFixed(2))).join(",")).join(" ");
+  return [
+    {
+      id: "main-roof",
+      type: "polygon",
+      points: poly([
+        [x + w / 2, y + 4],
+        [x + w - 4, y + h - 2],
+        [x + 4, y + h - 2],
+      ]),
+      fill: roofStyle?.bg || "rgba(148, 163, 184, 0.10)",
+      stroke: roofStyle?.border || "#64748b",
+      strokeWidth: 1.5,
+    },
+    {
+      id: "main-roof-cap",
+      type: "polyline",
+      points: poly([
+        [x - 6, y + h + 2],
+        [x + w / 2, y + 2],
+        [x + w + 6, y + h + 2],
+      ]),
+      stroke: "rgba(255,255,255,0.42)",
+      strokeWidth: 2.5,
+    },
+  ];
+}
+
+function truncateLabel(label, max = 14) {
+  const str = String(label || "").trim();
+  return str.length > max ? `${str.slice(0, max - 1)}…` : str;
+}
+
+/** Legacy manual-config layout (attic / upper / ground / wings / basement slots). */
+export function solveHouseLayout(config, opts = {}) {
   const structure = config?.structure || {};
   const showUpper = !!structure.upper_floor;
   const showBasement = !!structure.basement;
@@ -88,14 +105,11 @@ export function solveHouseLayout(config) {
   const rightRooms = zoneRooms(config, "right");
   const upperRooms = zoneRooms(config, "upper");
   const groundRooms = zoneRooms(config, "ground");
-  const atticRooms = zoneRooms(config, "attic");
   const bLeft = basementSlots.left || [];
   const bMid = (basementSlots.middle && basementSlots.middle.length) ? basementSlots.middle : [];
   const bRight = basementSlots.right || [];
 
-  // Unit sizing (compact). This controls how much width a "size 1" room gets.
-  // Every floor/wing/basement zone renders as a single horizontal row (never wraps into 2 rows).
-  const U = 68; // px per room-size unit
+  const U = 68;
   const MIN_TRACK = 200;
   const MAX_TRACK = 960;
   const SIDE_MIN = 120;
@@ -112,7 +126,6 @@ export function solveHouseLayout(config) {
   const leftUnits = showLeft ? Math.max(showLeftWing ? totalUnits(leftRooms) : 0, hasBasementLeft ? totalUnits(bLeft) : 0, 1) : 0;
   const rightUnits = showRight ? Math.max(showRightWing ? totalUnits(rightRooms) : 0, hasBasementRight ? totalUnits(bRight) : 0, 1) : 0;
 
-  // Fit mid track to the widest core floor (upper, ground, or middle basement) so no floor wraps.
   const upperFit = showUpper ? clampNum(totalUnits(upperRooms) * U, MIN_TRACK, MAX_TRACK) : MIN_TRACK;
   const groundFit = clampNum(totalUnits(groundRooms) * U, MIN_TRACK, MAX_TRACK);
   const basementFit = hasBasementMiddle ? clampNum(totalUnits(bMid.length ? bMid : [{ size: 1 }]) * U, MIN_TRACK, MAX_TRACK) : MIN_TRACK;
@@ -136,7 +149,6 @@ export function solveHouseLayout(config) {
   y += upperH;
 
   const wingRoofH = (showLeftWing || showRightWing) ? WING_ROOF_H : 0;
-  // Ground floor sits directly beneath upper floor (no vertical gap for wing roofs).
   const groundY = y;
   const groundH = GROUND_H;
   const wingH = (showLeftWing || showRightWing) ? WING_H : 0;
@@ -153,35 +165,16 @@ export function solveHouseLayout(config) {
   const rooms = [];
   const roofs = [];
 
-  // Attic/roof shell rect (for label placement) uses mid track.
-  shells.push({ id: "attic", zone: "attic", kind: "attic", x: midX, y: atticY, w: midW, h: atticH });
+  const atticShell = { id: "attic", zone: "attic", kind: "attic", x: midX, y: atticY, w: midW, h: atticH };
+  shells.push(atticShell);
 
-  // Roof geometry
-  roofs.push({
-    id: "main-roof",
-    type: "polygon",
-    points: [
-      [midX + midW / 2, atticY + 4],
-      [midX + midW - 4, atticY + atticH - 2],
-      [midX + 4, atticY + atticH - 2],
-    ],
-  });
-  roofs.push({
-    id: "main-roof-cap",
-    type: "polyline",
-    points: [
-      [midX - 6, atticY + atticH + 2],
-      [midX + midW / 2, atticY + 2],
-      [midX + midW + 6, atticY + atticH + 2],
-    ],
-  });
+  const roofStyle = opts.roofStyle || getThermalStyle(null, config?.thresholds);
+  roofs.push(...makeRoofShapes(atticShell, roofStyle));
 
-  // Upper floor
   if (showUpper) {
     shells.push({ id: "upper", zone: "upper", kind: "core", x: midX, y: upperY, w: midW, h: upperH });
   }
 
-  // Wings / ground
   const wingInnerHighY = groundY - WING_ROOF_H;
   if (showLeftWing) {
     shells.push({ id: "left", zone: "left", kind: "wing-left", x: leftX, y: groundY, w: leftW, h: WING_H });
@@ -189,9 +182,9 @@ export function solveHouseLayout(config) {
       id: "left-lean",
       type: "polygon",
       points: [
-        [leftX, groundY],         // outer top (flush with wing outer wall)
-        [midX, wingInnerHighY],   // inner high point at core wall
-        [midX, groundY],          // inner bottom
+        [leftX, groundY],
+        [midX, wingInnerHighY],
+        [midX, groundY],
       ],
     });
     roofs.push({
@@ -203,9 +196,6 @@ export function solveHouseLayout(config) {
       ],
     });
   }
-  if (showLeft && !showLeftWing && hasBasementLeft) {
-    // basement-only left column placeholder (no wing room)
-  }
 
   shells.push({ id: "ground", zone: "ground", kind: "core", x: midX, y: groundY, w: midW, h: groundH });
 
@@ -215,9 +205,9 @@ export function solveHouseLayout(config) {
       id: "right-lean",
       type: "polygon",
       points: [
-        [midX + midW, wingInnerHighY],  // inner high point at core wall
-        [rightX + rightW, groundY],     // outer top (flush)
-        [midX + midW, groundY],         // inner bottom
+        [midX + midW, wingInnerHighY],
+        [rightX + rightW, groundY],
+        [midX + midW, groundY],
       ],
     });
     roofs.push({
@@ -230,7 +220,6 @@ export function solveHouseLayout(config) {
     });
   }
 
-  // Basements
   if (showBasement) {
     if (basementFull) {
       const x = showLeft ? leftX : midX;
@@ -249,72 +238,48 @@ export function solveHouseLayout(config) {
     }
   }
 
-  // Room cells
-  function pushZoneRooms(zone, zoneRoomsList, shell) {
-    if (!shell) return;
-    const maxUnits = (zone === "left" || zone === "right") ? 3 : 6;
-    const cells = layoutZoneRows(zoneRoomsList, shell.x, shell.y, shell.w, shell.h, maxUnits);
-    cells.forEach((cell, i) => {
-      rooms.push({
-        zone,
-        index: zoneRoomsList.indexOf(cell.room) !== -1 ? zoneRoomsList.indexOf(cell.room) : i,
-        name: cell.room?.name || "",
-        entity: cell.room?.entity || "",
-        size: Math.max(1, Number(cell.room?.size) || 1),
-        x: cell.x, y: cell.y, w: cell.w, h: cell.h,
-      });
-    });
-  }
-
-  // Always lay out each zone in a single horizontal row (never 2 rows per floor).
-  function pushZoneRoomsByIndex(zone, zoneRoomsList, shell) {
-    if (!shell || !Array.isArray(zoneRoomsList) || zoneRoomsList.length === 0) return;
-    const innerX = shell.x + 5;
-    const innerY = shell.y + 5;
-    const innerW = Math.max(20, shell.w - 10);
-    const innerH = Math.max(20, shell.h - 10);
-    const gap = 4;
-    const totalGap = gap * Math.max(0, zoneRoomsList.length - 1);
-    const availW = Math.max(12 * zoneRoomsList.length, innerW - totalGap);
-    const unitsTotal = totalUnits(zoneRoomsList);
-    let cursorX = innerX;
-
-    zoneRoomsList.forEach((room, idx) => {
-      const size = Math.max(1, Number(room?.size) || 1);
-      const isLast = idx === zoneRoomsList.length - 1;
-      const tileW = isLast
-        ? Math.max(12, innerX + innerW - cursorX)
-        : Math.max(12, availW * (size / unitsTotal));
-      rooms.push({
-        zone,
-        index: idx,
-        name: room?.name || "",
-        entity: room?.entity || "",
-        size,
-        x: cursorX,
-        y: innerY,
-        w: tileW,
-        h: innerH,
-      });
-      cursorX += tileW + gap;
-    });
-  }
-
-  // Attic is a single room rendered in roof; no tile cell.
-
   const shellById = Object.fromEntries(shells.map((s) => [s.id, s]));
-  if (showUpper) pushZoneRoomsByIndex("upper", upperRooms, shellById.upper);
-  pushZoneRoomsByIndex("ground", groundRooms, shellById.ground);
-  if (showLeftWing) pushZoneRoomsByIndex("left", leftRooms, shellById.left);
-  if (showRightWing) pushZoneRoomsByIndex("right", rightRooms, shellById.right);
+  const push = (zone, list, shell) => rooms.push(...layoutSingleRow(list, shell, 4, 5, zone));
+  if (showUpper) push("upper", upperRooms, shellById.upper);
+  push("ground", groundRooms, shellById.ground);
+  if (showLeftWing) push("left", leftRooms, shellById.left);
+  if (showRightWing) push("right", rightRooms, shellById.right);
   if (showBasement) {
-    if (basementFull) pushZoneRoomsByIndex("basement", bMid, shellById["basement-full"]);
+    if (basementFull) push("basement", bMid, shellById["basement-full"]);
     else {
-      if (shellById["basement-left"]) pushZoneRoomsByIndex("basement_left", bLeft, shellById["basement-left"]);
-      if (shellById["basement-mid"]) pushZoneRoomsByIndex("basement", bMid, shellById["basement-mid"]);
-      if (shellById["basement-right"]) pushZoneRoomsByIndex("basement_right", bRight, shellById["basement-right"]);
+      if (shellById["basement-left"]) push("basement_left", bLeft, shellById["basement-left"]);
+      if (shellById["basement-mid"]) push("basement", bMid, shellById["basement-mid"]);
+      if (shellById["basement-right"]) push("basement_right", bRight, shellById["basement-right"]);
     }
   }
+
+  const groundShell = shellById.ground;
+  const leftWingShell = shellById.left;
+  const rightWingShell = shellById.right;
+  const upperShell = shellById.upper;
+  const basementLeftmost = shells.filter((s) => s.kind === "basement").sort((a, b) => a.x - b.x)[0];
+
+  const gY = groundShell.y + groundShell.h;
+  const gLeft = (leftWingShell ? leftWingShell.x : groundShell.x) - 14;
+  const gRight = (rightWingShell ? rightWingShell.x + rightWingShell.w : groundShell.x + groundShell.w) + 14;
+  const groundLeftX = leftWingShell ? leftWingShell.x : groundShell.x;
+  const levelTags = [];
+  if (upperShell) levelTags.push({ label: "2F", x: upperShell.x - 6, y: upperShell.y + upperShell.h / 2 + 3 });
+  levelTags.push({ label: "1F", x: groundLeftX - 6, y: groundShell.y + groundShell.h / 2 + 3 });
+  if (basementLeftmost) levelTags.push({ label: "B1", x: basementLeftmost.x - 6, y: basementLeftmost.y + basementLeftmost.h / 2 + 3 });
+
+  const atticReading = opts.atticReading;
+  const roofLabel = atticReading
+    ? {
+        x: atticShell.x,
+        y: atticShell.y + atticShell.h * 0.34,
+        w: atticShell.w,
+        h: atticShell.h * 0.58,
+        name: atticReading.name || "Attic",
+        display: atticReading.display || "—",
+        entity: atticReading.entity || "",
+      }
+    : null;
 
   return {
     viewBox: { w: totalW, h: totalH },
@@ -322,6 +287,103 @@ export function solveHouseLayout(config) {
     shells,
     roofs,
     rooms,
-    meta: { showLeft, showRight, showUpper, showBasement, showLeftWing, showRightWing, basementFull, wingRoofH, groundY, midX, midW, totalW, totalH },
+    meta: {
+      mode: "legacy",
+      datum: { y: gY, left: gLeft, right: gRight },
+      levelTags,
+      chimney: buildChimney(atticShell, { x: midX, w: midW }),
+      roofStyle,
+      roofLabel,
+      showLeft, showRight, showUpper, showBasement, showLeftWing, showRightWing,
+      basementFull, wingRoofH, groundY, midX, midW, totalW, totalH,
+    },
+  };
+}
+
+/** Native HA Floors & Areas layout: one band per floor, sorted top-to-bottom by level. */
+export function solveFloorsLayout(house, config, opts = {}) {
+  const floors = house?.floors || [];
+  const allRooms = house?.rooms || [];
+  const U = 68;
+  const MIN_TRACK = 200;
+  const MAX_TRACK = 960;
+  const GUTTER = 82;
+  const ROOF_H = 96;
+  const FLOOR_H = 88;
+  const BASEMENT_H = 76;
+  const UNASSIGNED_H = 72;
+
+  if (floors.length === 0) {
+    return {
+      viewBox: { w: 320, h: 40 },
+      tracks: { mid: { x: GUTTER, w: 160 } },
+      shells: [],
+      roofs: [],
+      rooms: [],
+      meta: { mode: "hass", empty: true, datum: null, levelTags: [], chimney: null, roofStyle: null, roofLabel: null, totalW: 320, totalH: 40 },
+    };
+  }
+
+  const roomsForFloor = (floor) => allRooms.filter((r) => r.floorId === floor.id);
+  const bandWidth = (floor) => clampNum(totalUnits(roomsForFloor(floor)) * U, MIN_TRACK, MAX_TRACK);
+  const midW = clampNum(Math.max(...floors.map(bandWidth), MIN_TRACK), MIN_TRACK, MAX_TRACK);
+  const totalW = GUTTER * 2 + midW;
+
+  let groundIdx = -1;
+  floors.forEach((f, i) => { if (!f.isUnassigned && f.level >= 0) groundIdx = i; });
+  if (groundIdx < 0) floors.forEach((f, i) => { if (!f.isUnassigned) groundIdx = i; });
+
+  let y = 10;
+  const roofAnchor = { id: "attic", zone: "attic", kind: "attic", x: GUTTER, y, w: midW, h: ROOF_H };
+  const roofs = makeRoofShapes(roofAnchor, opts.roofStyle || getThermalStyle(null, config?.thresholds));
+  y += ROOF_H;
+
+  const shells = [];
+  const rooms = [];
+  floors.forEach((floor, idx) => {
+    const list = roomsForFloor(floor);
+    const w = bandWidth(floor);
+    const x = GUTTER + (midW - w) / 2;
+    const h = floor.isUnassigned ? UNASSIGNED_H : (floor.level < 0 ? BASEMENT_H : FLOOR_H);
+    const isGround = idx === groundIdx;
+    const shell = {
+      id: isGround ? "ground" : `floor-${floor.id}`,
+      zone: floor.id,
+      kind: floor.isUnassigned ? "unassigned" : (floor.level < 0 ? "basement" : "core"),
+      x, y, w, h,
+      floorName: floor.name,
+      level: floor.level,
+    };
+    shells.push(shell);
+    rooms.push(...layoutSingleRow(list, shell));
+    y += h;
+  });
+
+  const totalH = y + 10;
+  const groundShell = shells.find((s) => s.id === "ground");
+  const datum = groundShell
+    ? { y: groundShell.y + groundShell.h, left: GUTTER - 12, right: GUTTER + midW + 12 }
+    : null;
+  const levelTags = shells.map((s) => ({
+    label: truncateLabel(s.floorName || (s.level < 0 ? `B${Math.abs(s.level)}` : `L${s.level}`)),
+    x: s.x - 8,
+    y: s.y + s.h / 2 + 3,
+  }));
+
+  return {
+    viewBox: { w: totalW, h: totalH },
+    tracks: { mid: { x: GUTTER, w: midW } },
+    shells,
+    roofs,
+    rooms,
+    meta: {
+      mode: "hass",
+      datum,
+      levelTags,
+      chimney: buildChimney(roofAnchor, { x: GUTTER, w: midW }),
+      roofStyle: opts.roofStyle || getThermalStyle(null, config?.thresholds),
+      roofLabel: null,
+      totalW, totalH,
+    },
   };
 }
