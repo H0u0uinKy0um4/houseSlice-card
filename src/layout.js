@@ -81,7 +81,7 @@ export function solveFloorsLayout(house, config, opts = {}) {
   const MIN_TRACK = 260;
   const MAX_TRACK = 960;
   const GUTTER = 82;
-  const ROOF_H = attic ? 108 : 72;
+  const ROOF_H = attic ? 92 : 72;
   const FLOOR_H = 72;
   const BASEMENT_H = 66;
   const UNASSIGNED_H = 64;
@@ -98,13 +98,24 @@ export function solveFloorsLayout(house, config, opts = {}) {
   }
 
   const roomsForFloor = (floor) => allRooms.filter((r) => r.floorId === floor.id);
+  const visibleFloors = floors.filter((f) => roomsForFloor(f).length > 0);
+  if (visibleFloors.length === 0) {
+    return {
+      viewBox: { w: 320, h: 40 },
+      tracks: { mid: { x: GUTTER, w: 160 } },
+      shells: [],
+      roofs: [],
+      rooms: [],
+      meta: { empty: true, datum: null, levelTags: [], chimney: null, roofStyle: null, roofLabel: null, hasAttic: false, totalW: 320, totalH: 40 },
+    };
+  }
   const bandWidth = (floor) => clampNum(Math.max(1, roomsForFloor(floor).length) * U, MIN_TRACK, MAX_TRACK);
-  const midW = clampNum(Math.max(...floors.map(bandWidth), MIN_TRACK), MIN_TRACK, MAX_TRACK);
+  const midW = clampNum(Math.max(...visibleFloors.map(bandWidth), MIN_TRACK), MIN_TRACK, MAX_TRACK);
   const totalW = GUTTER * 2 + midW;
 
   let groundIdx = -1;
-  floors.forEach((f, i) => { if (!f.isUnassigned && f.level >= 0) groundIdx = i; });
-  if (groundIdx < 0) floors.forEach((f, i) => { if (!f.isUnassigned) groundIdx = i; });
+  visibleFloors.forEach((f, i) => { if (!f.isUnassigned && f.level >= 0) groundIdx = i; });
+  if (groundIdx < 0) visibleFloors.forEach((f, i) => { if (!f.isUnassigned) groundIdx = i; });
 
   let y = 10;
   const roofAnchor = { id: "attic", zone: "attic", kind: "attic", x: GUTTER, y, w: midW, h: ROOF_H };
@@ -113,7 +124,7 @@ export function solveFloorsLayout(house, config, opts = {}) {
 
   const shells = [];
   const rooms = [];
-  floors.forEach((floor, idx) => {
+  visibleFloors.forEach((floor, idx) => {
     const list = roomsForFloor(floor);
     const w = midW;
     const x = GUTTER;
@@ -133,13 +144,14 @@ export function solveFloorsLayout(house, config, opts = {}) {
   });
 
   if (attic) {
-    const tileW = Math.min(roofAnchor.w * 0.5, 420);
-    const tileH = roofAnchor.h * 0.42;
+    // Keep the attic tile inside the roof triangle, clear of the chimney (at ~80% width).
+    const tileW = Math.min(roofAnchor.w * 0.34, 320);
+    const tileH = 48;
     rooms.push({
       ...attic,
       index: 0,
       x: roofAnchor.x + (roofAnchor.w - tileW) / 2,
-      y: roofAnchor.y + roofAnchor.h * 0.46,
+      y: roofAnchor.y + Math.max(8, roofAnchor.h - tileH - 6),
       w: tileW,
       h: tileH,
     });
@@ -165,7 +177,7 @@ export function solveFloorsLayout(house, config, opts = {}) {
     meta: {
       datum,
       levelTags,
-      chimney: buildChimney(roofAnchor, { x: GUTTER, w: midW }, attic ? 0.78 : 0.72),
+      chimney: buildChimney(roofAnchor, { x: GUTTER, w: midW }, attic ? 0.80 : 0.72),
       roofStyle: opts.roofStyle || getThermalStyle(null, config?.thresholds),
       roofLabel: null,
       hasAttic: !!attic,

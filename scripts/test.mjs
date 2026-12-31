@@ -192,7 +192,8 @@ assert.equal(atticHouse.attic.name, "Bedroom");
 assert.equal(atticHouse.attic.entity, "sensor.bedroom_climate_temperature");
 assert.equal(atticHouse.attic.isAttic, true);
 assert.equal(atticHouse.rooms.some((r) => r.areaId === "bedroom"), false);
-assert.deepEqual(atticHouse.floors.find((f) => f.id === "upper_floor").areaIds, []);
+// Floor whose only visible area is the attic is dropped (no blank band / stray label)
+assert.deepEqual(atticHouse.floors.map((f) => f.id), ["ground_floor", "basement"]);
 
 // Unknown attic area falls back to null
 assert.equal(resolveRegistryHouse(hass, normalizeConfig({ floors: { attic_area: "nope" } })).attic, null);
@@ -212,6 +213,57 @@ assert.equal(atticModel.shells.some((s) => s.kind === "attic"), false);
 const noAtticModel = solveFloorsLayout(house, cfg);
 assert.equal(noAtticModel.meta.hasAttic, false);
 assert.equal(noAtticModel.rooms.some((r) => r.areaId === "bedroom" && r.floorId === "upper_floor" && !r.isAttic), true);
+
+// Regression: an attic area on an otherwise empty top floor ("Puda") leaves no blank band or label,
+// and the attic tile stays inside the roof triangle, clear of the chimney.
+const atticHass = {
+  ...hass,
+  floors: {
+    ...hass.floors,
+    puda: { floor_id: "puda", name: "Puda", level: 2 },
+  },
+  areas: {
+    ...hass.areas,
+    puda: { area_id: "puda", name: "Puda", floor_id: "puda", temperature_entity_id: "sensor.puda_temp", humidity_entity_id: null },
+  },
+  entities: {
+    ...hass.entities,
+    "sensor.puda_temp": { entity_id: "sensor.puda_temp", device_id: null, area_id: "puda" },
+  },
+  states: {
+    ...hass.states,
+    "sensor.puda_temp": { state: "17.3", attributes: { device_class: "temperature", unit_of_measurement: "°C" } },
+  },
+};
+const pudaHouse = resolveRegistryHouse(atticHass, normalizeConfig({ floors: { attic_area: "puda" } }));
+assert.equal(pudaHouse.attic.areaId, "puda");
+assert.equal(pudaHouse.attic.entity, "sensor.puda_temp");
+assert.equal(pudaHouse.floors.some((f) => f.id === "puda"), false);
+const pudaModel = solveFloorsLayout(pudaHouse, cfg, { roofStyle: getThermalStyle(17.3, cfg.thresholds) });
+assert.equal(pudaModel.meta.levelTags.some((t) => t.label === "Puda"), false);
+assert.equal(pudaModel.shells.some((s) => s.id === "floor-puda"), false);
+const pudaTile = pudaModel.rooms.find((r) => r.areaId === "puda");
+assert.ok(pudaTile, "attic tile rendered");
+assert.ok(pudaTile.x + pudaTile.w < pudaModel.meta.chimney.x, "attic tile clear of chimney");
+const firstFloorShell = pudaModel.shells[0];
+assert.ok(pudaTile.y + pudaTile.h <= firstFloorShell.y, "attic tile above first floor band");
+assert.ok(pudaTile.x >= firstFloorShell.x && pudaTile.x + pudaTile.w <= firstFloorShell.x + firstFloorShell.w, "attic tile within house width");
+// Basement ("Sklep") still renders below ground
+assert.ok(pudaModel.shells.some((s) => s.kind === "basement"), "basement shell present");
+
+// Empty floors passed directly to the layout are skipped too
+const emptyFloorModel = solveFloorsLayout(
+  {
+    floors: [
+      { id: "empty", name: "Empty", level: 3 },
+      ...pudaHouse.floors,
+    ],
+    rooms: pudaHouse.rooms,
+    attic: pudaHouse.attic,
+  },
+  cfg
+);
+assert.equal(emptyFloorModel.shells.some((s) => s.id === "floor-empty"), false);
 
 // Native layout solver
 const nativeModel = solveFloorsLayout(house, cfg);
@@ -364,6 +416,7 @@ card.setConfig({ title: "Native Test", floors: { include_unassigned: true } });
 card.hass = hass;
 assert.match(card.shadowRoot.innerHTML, /House Thermal Profile|Native Test/);
 assert.match(card.shadowRoot.innerHTML, /house-stage/);
+assert.match(card.shadowRoot.innerHTML, /--htc-ar:/);
 assert.match(card.shadowRoot.innerHTML, /Kitchen/);
 assert.match(card.shadowRoot.innerHTML, /Shed/); // include_unassigned true
 

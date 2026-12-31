@@ -121,6 +121,7 @@ export function resolveRegistryHouse(hass, config) {
     );
     const areaSpecs = floorAreas.map((area) => makeAreaSpec(hass, floor.floor_id, area, fOverride.areas?.[area.area_id]));
     const ordered = sortAreaSpecs(areaSpecs, fOverride.area_order || globalAreaOrder);
+    if (ordered.length === 0) continue; // skip empty floors (all rooms hidden or moved to attic)
     rooms.push(...ordered);
 
     floors.push({

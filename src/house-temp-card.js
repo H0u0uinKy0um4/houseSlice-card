@@ -227,8 +227,9 @@ export class HouseTempCard extends HTMLElement {
     }).join("");
 
     const maxWStyle = this._config.max_width > 0 ? ` max-width:${this._config.max_width}px;` : "";
+    const ar = (w / h).toFixed(4);
     return `
-      <div class="house-stage" style="aspect-ratio:${w} / ${h};${maxWStyle}">
+      <div class="house-stage" style="aspect-ratio:${w} / ${h}; --htc-ar:${ar};${maxWStyle}">
         <svg class="house-geo" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMin meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           ${shellSvg}
           ${chimney}
@@ -266,8 +267,11 @@ export class HouseTempCard extends HTMLElement {
 
     const model = solveFloorsLayout(house, this._config, { roofStyle });
 
+    const hassHasFloors = Object.keys(this._hass?.floors || {}).length > 0;
     const emptyNotice = model.meta?.empty
-      ? `<div class="empty-state">No floors found in Home Assistant. Set up Floors and Rooms under <strong>Settings → Areas &amp; Zones</strong>.</div>`
+      ? `<div class="empty-state">${hassHasFloors
+          ? "No visible rooms found. Enable rooms or check hidden floors/areas under <strong>Settings → Areas &amp; Zones</strong>."
+          : "No floors found in Home Assistant. Set up Floors and Rooms under <strong>Settings → Areas &amp; Zones</strong>."}</div>`
       : "";
 
     this.shadowRoot.innerHTML = `
@@ -337,7 +341,7 @@ export class HouseTempCard extends HTMLElement {
       .empty-state strong { color: var(--htc-text); }
       .house-stage {
         position: relative;
-        width: 100%;
+        width: min(100%, calc(var(--htc-max-h, clamp(340px, 56vh, 540px)) * var(--htc-ar, 2)));
         max-width: 100%;
         margin: 0 auto;
         container-type: inline-size;

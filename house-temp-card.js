@@ -3,7 +3,7 @@
  * Source files live in ./src/ — run `npm run build` after editing.
  */
 /* --- src/constants.js --- */
-const CARD_VERSION = "3.1.0";
+const CARD_VERSION = "3.1.1";
 const CARD_BUILD_DATE = "2026-12-31";
 
 const CARD_TAG = "house-temp-card";
@@ -357,6 +357,7 @@ function resolveRegistryHouse(hass, config) {
     );
     const areaSpecs = floorAreas.map((area) => makeAreaSpec(hass, floor.floor_id, area, fOverride.areas?.[area.area_id]));
     const ordered = sortAreaSpecs(areaSpecs, fOverride.area_order || globalAreaOrder);
+    if (ordered.length === 0) continue; // skip empty floors (all rooms hidden or moved to attic)
     rooms.push(...ordered);
 
     floors.push({
@@ -527,7 +528,7 @@ function solveFloorsLayout(house, config, opts = {}) {
   const MIN_TRACK = 260;
   const MAX_TRACK = 960;
   const GUTTER = 82;
-  const ROOF_H = attic ? 108 : 72;
+  const ROOF_H = attic ? 92 : 72;
   const FLOOR_H = 72;
   const BASEMENT_H = 66;
   const UNASSIGNED_H = 64;
@@ -544,13 +545,24 @@ function solveFloorsLayout(house, config, opts = {}) {
   }
 
   const roomsForFloor = (floor) => allRooms.filter((r) => r.floorId === floor.id);
+  const visibleFloors = floors.filter((f) => roomsForFloor(f).length > 0);
+  if (visibleFloors.length === 0) {
+    return {
+      viewBox: { w: 320, h: 40 },
+      tracks: { mid: { x: GUTTER, w: 160 } },
+      shells: [],
+      roofs: [],
+      rooms: [],
+      meta: { empty: true, datum: null, levelTags: [], chimney: null, roofStyle: null, roofLabel: null, hasAttic: false, totalW: 320, totalH: 40 },
+    };
+  }
   const bandWidth = (floor) => clampNum(Math.max(1, roomsForFloor(floor).length) * U, MIN_TRACK, MAX_TRACK);
-  const midW = clampNum(Math.max(...floors.map(bandWidth), MIN_TRACK), MIN_TRACK, MAX_TRACK);
+  const midW = clampNum(Math.max(...visibleFloors.map(bandWidth), MIN_TRACK), MIN_TRACK, MAX_TRACK);
   const totalW = GUTTER * 2 + midW;
 
   let groundIdx = -1;
-  floors.forEach((f, i) => { if (!f.isUnassigned && f.level >= 0) groundIdx = i; });
-  if (groundIdx < 0) floors.forEach((f, i) => { if (!f.isUnassigned) groundIdx = i; });
+  visibleFloors.forEach((f, i) => { if (!f.isUnassigned && f.level >= 0) groundIdx = i; });
+  if (groundIdx < 0) visibleFloors.forEach((f, i) => { if (!f.isUnassigned) groundIdx = i; });
 
   let y = 10;
   const roofAnchor = { id: "attic", zone: "attic", kind: "attic", x: GUTTER, y, w: midW, h: ROOF_H };
@@ -559,7 +571,7 @@ function solveFloorsLayout(house, config, opts = {}) {
 
   const shells = [];
   const rooms = [];
-  floors.forEach((floor, idx) => {
+  visibleFloors.forEach((floor, idx) => {
     const list = roomsForFloor(floor);
     const w = midW;
     const x = GUTTER;
@@ -579,13 +591,14 @@ function solveFloorsLayout(house, config, opts = {}) {
   });
 
   if (attic) {
-    const tileW = Math.min(roofAnchor.w * 0.5, 420);
-    const tileH = roofAnchor.h * 0.42;
+    // Keep the attic tile inside the roof triangle, clear of the chimney (at ~80% width).
+    const tileW = Math.min(roofAnchor.w * 0.34, 320);
+    const tileH = 48;
     rooms.push({
       ...attic,
       index: 0,
       x: roofAnchor.x + (roofAnchor.w - tileW) / 2,
-      y: roofAnchor.y + roofAnchor.h * 0.46,
+      y: roofAnchor.y + Math.max(8, roofAnchor.h - tileH - 6),
       w: tileW,
       h: tileH,
     });
@@ -611,7 +624,7 @@ function solveFloorsLayout(house, config, opts = {}) {
     meta: {
       datum,
       levelTags,
-      chimney: buildChimney(roofAnchor, { x: GUTTER, w: midW }, attic ? 0.78 : 0.72),
+      chimney: buildChimney(roofAnchor, { x: GUTTER, w: midW }, attic ? 0.80 : 0.72),
       roofStyle: opts.roofStyle || getThermalStyle(null, config?.thresholds),
       roofLabel: null,
       hasAttic: !!attic,
@@ -1253,8 +1266,9 @@ class HouseTempCard extends HTMLElement {
     }).join("");
 
     const maxWStyle = this._config.max_width > 0 ? ` max-width:${this._config.max_width}px;` : "";
+    const ar = (w / h).toFixed(4);
     return `
-      <div class="house-stage" style="aspect-ratio:${w} / ${h};${maxWStyle}">
+      <div class="house-stage" style="aspect-ratio:${w} / ${h}; --htc-ar:${ar};${maxWStyle}">
         <svg class="house-geo" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMin meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           ${shellSvg}
           ${chimney}
@@ -1292,8 +1306,11 @@ class HouseTempCard extends HTMLElement {
 
     const model = solveFloorsLayout(house, this._config, { roofStyle });
 
+    const hassHasFloors = Object.keys(this._hass?.floors || {}).length > 0;
     const emptyNotice = model.meta?.empty
-      ? `<div class="empty-state">No floors found in Home Assistant. Set up Floors and Rooms under <strong>Settings → Areas &amp; Zones</strong>.</div>`
+      ? `<div class="empty-state">${hassHasFloors
+          ? "No visible rooms found. Enable rooms or check hidden floors/areas under <strong>Settings → Areas &amp; Zones</strong>."
+          : "No floors found in Home Assistant. Set up Floors and Rooms under <strong>Settings → Areas &amp; Zones</strong>."}</div>`
       : "";
 
     this.shadowRoot.innerHTML = `
@@ -1363,7 +1380,7 @@ class HouseTempCard extends HTMLElement {
       .empty-state strong { color: var(--htc-text); }
       .house-stage {
         position: relative;
-        width: 100%;
+        width: min(100%, calc(var(--htc-max-h, clamp(340px, 56vh, 540px)) * var(--htc-ar, 2)));
         max-width: 100%;
         margin: 0 auto;
         container-type: inline-size;
